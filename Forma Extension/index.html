@@ -1,0 +1,446 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Functions & Buildings from Excel</title>
+<style>
+  :root { --b:#0696D7; --t:#3C3C3C; --m:#6B6B6B; --l:#E5E5E5; --ok:#2E7D32; --err:#C62828; }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 14px; font: 13px/1.4 "Artifakt Element", "Segoe UI", Arial, sans-serif; color: var(--t); }
+  h1 { font-size: 15px; margin: 0 0 4px; }
+  p.hint { margin: 0 0 10px; color: var(--m); }
+  textarea { width: 100%; height: 130px; padding: 8px; font: 12px/1.4 Consolas, monospace; border: 1px solid var(--l); border-radius: 4px; resize: vertical; }
+  .row { display: flex; gap: 8px; margin: 10px 0; flex-wrap: wrap; }
+  button { padding: 6px 12px; border: 1px solid var(--b); background: #fff; color: var(--b); border-radius: 4px; cursor: pointer; font: inherit; }
+  button.primary { background: var(--b); color: #fff; }
+  button:disabled { opacity: .45; cursor: default; }
+  table { width: 100%; border-collapse: collapse; margin-top: 6px; }
+  th, td { text-align: left; padding: 5px 6px; border-bottom: 1px solid var(--l); vertical-align: middle; }
+  th { font-weight: 600; color: var(--m); font-size: 12px; }
+  .sw { display: inline-block; width: 14px; height: 14px; border: 1px solid #0003; border-radius: 3px; vertical-align: middle; }
+  .st-new { color: var(--b); } .st-skip { color: var(--m); } .st-ok { color: var(--ok); } .st-err { color: var(--err); }
+  code { font-size: 11px; background: #F5F5F5; padding: 1px 4px; border-radius: 3px; }
+  #log { margin-top: 8px; color: var(--m); white-space: pre-wrap; }
+  h2 { font-size: 13px; margin: 16px 0 4px; }
+</style>
+</head>
+<body>
+  <p style="margin:0 0 12px">Two steps from one Excel table. <b>Step 1</b> adds the program's building functions to this project, or updates their colors if they already exist. <b>Step 2</b> creates sample programming buildings, one per row, sized from the table and tagged with their function.</p>
+
+  <h1>Excel table</h1>
+  <p class="hint">Paste the full table <b>including the header row</b>. Columns are found by name, in any order:
+    <code>H</code> (length), <code>W</code> (width), <code>Function</code>, <code>Color R</code>, <code>Color G</code>, <code>Color B</code> (0–255); optional <code>Floors</code>, <code>FloorHeight</code>. <code>Area</code>, <code>Color Name</code> and other columns are ignored.
+    Dimensions in <b>feet</b>: decimal (<code>12.5</code>) or feet-inches (<code>9'-10 1/2"</code>).</p>
+
+  <textarea id="input" placeholder="H&#9;W&#9;Area&#9;Function&#9;Color Name&#9;Color R&#9;Color G&#9;Color B&#10;10&#9;25&#9;250&#9;Library&#9;Teal_80%&#9;64&#9;136&#9;148"></textarea>
+
+  <hr style="border:none;border-top:1px solid var(--l);margin:14px 0 10px" />
+  <h1>1 · Functions</h1>
+  <p class="hint">Creates missing functions and updates colors to match the table.</p>
+
+  <div class="row"><button id="preview">Preview</button></div>
+
+  <table id="previewTable" hidden>
+    <thead><tr><th></th><th>Name</th><th>RGB</th><th>Status</th></tr></thead>
+    <tbody></tbody>
+  </table>
+
+  <div class="row">
+    <button id="create" class="primary" disabled>Apply functions</button>
+    <button id="refresh">Show project functions</button>
+  </div>
+
+  <details id="projDetails" hidden style="margin-top:12px">
+    <summary style="cursor:pointer;color:var(--m)">Show function IDs (only needed for the Dynamo graph)</summary>
+    <div class="row"><button id="copy">Copy Name + ID table</button></div>
+    <table id="projTable">
+      <thead><tr><th></th><th>Name</th><th>ID</th></tr></thead>
+      <tbody></tbody>
+    </table>
+  </details>
+
+  <div id="log"></div>
+
+  <hr style="border:none;border-top:1px solid var(--l);margin:18px 0 12px" />
+
+  <h1>2 · Buildings</h1>
+  <p class="hint">One building per row, laid out along +X from the start point. Floors and floor height under the preview apply to rows without their own <code>Floors</code> / <code>FloorHeight</code> column. Run step 1 first so every function exists.</p>
+
+  <div class="row"><button id="bPreview">Preview</button></div>
+
+  <table id="bTable" hidden>
+    <thead><tr><th>#</th><th>Function</th><th>W × L</th><th>Floors</th><th>Status</th></tr></thead>
+    <tbody></tbody>
+  </table>
+
+  <div class="row">
+    <label>Floors <input id="bFloors" type="number" min="1" step="1" value="1" style="width:60px"></label>
+    <label>Floor height <input id="bHeight" type="text" value="10'-0&quot;" style="width:80px"></label>
+    <label>Gap <input id="bGap" type="text" value="15'-0&quot;" style="width:80px"></label>
+  </div>
+
+  <div class="row">
+    <button id="bPick">Pick start point</button>
+    <button id="bCreate" class="primary" disabled>Create buildings</button>
+  </div>
+
+  <div id="bLog" style="margin-top:8px;color:var(--m);white-space:pre-wrap"></div>
+
+<script type="module">
+import { Forma } from "https://esm.sh/forma-embedded-view-sdk/auto";
+
+const $ = (id) => document.getElementById(id);
+const HEX = /^#?([0-9a-f]{6})$/i;
+// Forma's default functions; the SDK rejects update() on these
+const BUILT_IN = new Set(["residential", "commercial", "unspecified", "parking"]);
+let parsed = [];
+let projectFunctions = [];
+
+const log = (msg) => { $("log").textContent = msg; };
+
+// Response shape is typed as SettingsResponse; find the functions array defensively.
+function extractFunctions(res) {
+  if (Array.isArray(res)) return res;
+  if (!res || typeof res !== "object") return [];
+  for (const key of ["buildingFunctions", "functions"]) {
+    if (Array.isArray(res[key])) return res[key];
+  }
+  const firstArray = Object.values(res).find(Array.isArray);
+  return firstArray ?? [];
+}
+
+async function loadProjectFunctions() {
+  const res = await Forma.settings.get();
+  projectFunctions = extractFunctions(res);
+  return projectFunctions;
+}
+
+// Shared: split pasted Excel text into a lowercase header and data rows
+function readTable(text) {
+  const rows = text.split(/\r?\n/).filter(r => r.trim()).map(r => r.split("\t").map(c => c.trim()));
+  if (!rows.length) return { header: [], data: [] };
+  return { header: rows[0].map(h => h.toLowerCase().replace(/\s+/g, " ")), data: rows.slice(1) };
+}
+const colIndex = (header, ...names) => header.findIndex(h => names.includes(h));
+
+// [64, 136, 148] → "#408894"; null if any channel is missing or outside 0–255
+function rgbToHex(rgb) {
+  if (rgb.length !== 3) return null;
+  const n = rgb.map(v => Number(String(v ?? "").trim()));
+  if (n.some(v => !Number.isInteger(v) || v < 0 || v > 255)) return null;
+  return "#" + n.map(v => v.toString(16).padStart(2, "0")).join("").toUpperCase();
+}
+const hexToRgbText = (hex) => {
+  const m = String(hex ?? "").match(HEX);
+  if (!m) return "none";
+  const v = parseInt(m[1], 16);
+  return `${(v >> 16) & 255}, ${(v >> 8) & 255}, ${v & 255}`;
+};
+
+function parseInput(text) {
+  const { header, data } = readTable(text);
+  const iName = colIndex(header, "function", "función", "funcion", "name");
+  const iR = colIndex(header, "color r", "colour r", "r", "red");
+  const iG = colIndex(header, "color g", "colour g", "g", "green");
+  const iB = colIndex(header, "color b", "colour b", "b", "blue");
+  const hasRgb = iR >= 0 && iG >= 0 && iB >= 0;
+  if (!hasRgb) log('No "Color R / G / B" columns found; Forma will pick colors.');
+  if (iName < 0) { log('No "Function" column found in the header row.'); return []; }
+  const out = [];
+  const seen = new Map();
+  for (const c of data) {
+    const name = c[iName];
+    if (!name) continue;
+    const rgb = hasRgb ? [c[iR], c[iG], c[iB]] : [];
+    const hex = rgbToHex(rgb);   // the Forma API takes hex; the table stays RGB
+    const color = rgb.filter(v => v !== undefined && v !== "").join(", ");
+    const key = name.toLowerCase();
+    // Same function on several rows: keep the first, flag if colors disagree
+    if (seen.has(key)) {
+      const prev = seen.get(key);
+      if (hex && prev.color && hex !== prev.color) prev.conflict = true;
+      continue;
+    }
+    const f = { name, color: hex, rawColor: color };
+    seen.set(key, f);
+    out.push(f);
+  }
+  return out;
+}
+
+function renderPreview() {
+  const tbody = $("previewTable").querySelector("tbody");
+  tbody.innerHTML = "";
+  for (const f of parsed) {
+    const tr = document.createElement("tr");
+    const sw = f.color ? `<span class="sw" style="background:${f.color}"></span>` : `<span class="sw"></span>`;
+    const colorCell = f.color ? hexToRgbText(f.color) : (f.rawColor ? `<span class="st-err">invalid RGB "${escapeHtml(f.rawColor)}"</span>` : "auto");
+    tr.innerHTML = `<td>${sw}</td><td>${escapeHtml(f.name)}</td><td>${colorCell}</td><td class="st-${f.status}">${f.statusText}${f.note ?? ""}</td>`;
+    tbody.appendChild(tr);
+  }
+  $("previewTable").hidden = parsed.length === 0;
+}
+
+function renderProject() {
+  const tbody = $("projTable").querySelector("tbody");
+  tbody.innerHTML = "";
+  for (const f of projectFunctions) {
+    const tr = document.createElement("tr");
+    const color = f.color ?? f.colorHex ?? "";
+    tr.innerHTML = `<td><span class="sw" style="background:${color}"></span></td><td>${escapeHtml(f.name ?? "")}</td><td><code>${escapeHtml(f.id ?? "")}</code></td>`;
+    tbody.appendChild(tr);
+  }
+  $("projDetails").hidden = projectFunctions.length === 0;
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" }[c]));
+}
+
+$("preview").onclick = async () => {
+  parsed = parseInput($("input").value);
+  if (!parsed.length) { log("Nothing to preview. Paste the table (with header) at the top."); renderPreview(); return; }
+  try {
+    await loadProjectFunctions();
+  } catch (e) {
+    log("Could not read project functions: " + (e?.message ?? e));
+  }
+  const byName = new Map(projectFunctions.map(f => [String(f.name ?? "").toLowerCase(), f]));
+  for (const f of parsed) {
+    const match = byName.get(f.name.toLowerCase());
+    f.existing = match ?? null;
+    f.note = f.conflict ? " (rows disagree on color; first one used)" : "";
+    if (!match) { f.action = "add"; f.status = "new"; f.statusText = "will be created"; continue; }
+    const current = String(match.color ?? match.colorHex ?? "").toUpperCase();
+    if (!f.color || current === f.color) { f.action = null; f.status = "skip"; f.statusText = "up to date"; }
+    else if (BUILT_IN.has(String(match.id).toLowerCase())) { f.action = null; f.status = "skip"; f.statusText = "built-in function, please change the color manually"; }
+    else { f.action = "update"; f.status = "new"; f.statusText = `color will change (${hexToRgbText(current)} → ${hexToRgbText(f.color)})`; }
+  }
+  renderPreview();
+  const adds = parsed.filter(f => f.action === "add").length;
+  const updates = parsed.filter(f => f.action === "update").length;
+  $("create").disabled = adds + updates === 0;
+  log(`${adds} new, ${updates} to recolor, ${parsed.length - adds - updates} unchanged.`);
+};
+
+$("create").onclick = async () => {
+  $("create").disabled = true;
+  try {
+    const canEdit = typeof Forma.getCanEdit === "function" ? await Forma.getCanEdit() : true;
+    if (!canEdit) { log("You don't have edit access to this project."); return; }
+  } catch { /* if the check isn't available, let add() report it */ }
+
+  let created = 0, updated = 0, failed = 0;
+  for (const f of parsed.filter(f => f.action)) {
+    try {
+      if (f.action === "add") {
+        const params = f.color ? { name: f.name, color: f.color } : { name: f.name };
+        await Forma.settings.buildingFunctions.add(params);
+        f.statusText = "created"; created++;
+      } else {
+        // Keep Forma's existing name (exact casing); only the color changes
+        await Forma.settings.buildingFunctions.update({ id: f.existing.id, name: f.existing.name, color: f.color });
+        f.statusText = "color updated"; updated++;
+      }
+      f.status = "ok"; f.action = null;
+    } catch (e) {
+      f.status = "err"; f.statusText = "failed: " + (e?.message ?? e); failed++;
+    }
+    renderPreview();
+  }
+  await loadProjectFunctions().catch(() => {});
+  renderProject();
+  log(`Done: ${created} created, ${updated} recolored${failed ? `, ${failed} failed` : ""}.`);
+};
+
+$("refresh").onclick = async () => {
+  try { await loadProjectFunctions(); renderProject(); $("projDetails").open = true; log(`${projectFunctions.length} functions in this project.`); }
+  catch (e) { log("Could not read project functions: " + (e?.message ?? e)); }
+};
+
+// Tab-separated so it pastes straight into two Excel columns
+$("copy").onclick = async () => {
+  const tsv = ["Name\tID", ...projectFunctions.map(f => `${f.name ?? ""}\t${f.id ?? ""}`)].join("\n");
+  try { await navigator.clipboard.writeText(tsv); log("Copied. Paste into Excel."); }
+  catch {
+    const ta = document.createElement("textarea"); ta.value = tsv; document.body.appendChild(ta);
+    ta.select(); document.execCommand("copy"); ta.remove(); log("Copied. Paste into Excel.");
+  }
+};
+
+// ---------------------------------------------------------------------------
+// Buildings from Excel
+// Mirrors the Dynamo graph: one rectangle per row, laid out along X with an
+// equal step (largest dimension + gap), placed on the terrain, created as
+// basic buildings (floor stacks) with the row's function.
+// ---------------------------------------------------------------------------
+
+let buildings = [];
+let startPoint = null;
+const FT = 0.3048;   // meters per foot; the Forma API is metric
+
+// Feet from: 12 | 12.5 | 12' | 12'-6" | 12' 6 1/2" | 6" | 6 1/2" | 1/2"
+function parseFeet(v) {
+  const s = String(v ?? "").trim().replace(/[′’]/g, "'").replace(/[″”]|''/g, '"').replace(",", ".");
+  if (!s) return NaN;
+  if (/^-?\d+(\.\d+)?$/.test(s)) return parseFloat(s);
+  const m = s.match(/^(?:(\d+(?:\.\d+)?)\s*')?\s*-?\s*(?:(\d+(?:\.\d+)?)?\s*(?:(\d+)\/(\d+))?\s*")?$/);
+  if (!m || (!m[1] && !m[2] && !m[3])) return NaN;
+  const ft = parseFloat(m[1] ?? 0);
+  const inch = parseFloat(m[2] ?? 0) + (m[3] ? parseInt(m[3]) / parseInt(m[4]) : 0);
+  return ft + inch / 12;
+}
+
+// 9.8333 → 9'-10"   (rounded to 1/16")
+function fmtFtIn(ft) {
+  if (!Number.isFinite(ft)) return "?";
+  const sign = ft < 0 ? "-" : "";
+  let sixteenths = Math.round(Math.abs(ft) * 12 * 16);
+  const f = Math.floor(sixteenths / (12 * 16)); sixteenths -= f * 12 * 16;
+  const i = Math.floor(sixteenths / 16); let n = sixteenths % 16, d = 16;
+  while (n && n % 2 === 0) { n /= 2; d /= 2; }
+  return `${sign}${f}'-${i}${n ? ` ${n}/${d}` : ""}"`;
+}
+const bLog = (msg) => { $("bLog").textContent = msg; };
+const num = (v) => { const n = parseFloat(String(v ?? "").replace(",", ".")); return Number.isFinite(n) ? n : NaN; };
+
+function parseBuildings(text) {
+  const { header, data } = readTable(text);
+  const iW = colIndex(header, "w", "width");
+  const iL = colIndex(header, "h", "l", "length", "depth");
+  const iF = colIndex(header, "function", "función", "funcion");
+  const iN = colIndex(header, "floors", "pisos", "levels");
+  const iFH = colIndex(header, "floorheight", "floor height");
+  if (iW < 0 || iL < 0) { bLog('The header row needs "H" and "W" columns.'); return []; }
+  return data.map((c, i) => ({
+    index: i + 1,
+    w: parseFeet(c[iW]),
+    l: parseFeet(c[iL]),
+    functionName: iF >= 0 ? (c[iF] ?? "") : "",
+    floors: iN >= 0 ? num(c[iN]) : NaN,
+    floorHeight: iFH >= 0 ? parseFeet(c[iFH]) : NaN,
+  }));
+}
+
+function renderBuildings() {
+  const tbody = $("bTable").querySelector("tbody");
+  tbody.innerHTML = "";
+  for (const b of buildings) {
+    const tr = document.createElement("tr");
+    tr.innerHTML = `<td>${b.index}</td><td>${escapeHtml(b.functionName || "—")}</td>` +
+      `<td>${Number.isFinite(b.w) ? fmtFtIn(b.w) : "?"} × ${Number.isFinite(b.l) ? fmtFtIn(b.l) : "?"}</td>` +
+      `<td>${b.nFloors} × ${fmtFtIn(b.h)}</td><td class="st-${b.status}">${escapeHtml(b.statusText)}</td>`;
+    tbody.appendChild(tr);
+  }
+  $("bTable").hidden = buildings.length === 0;
+}
+
+function updateCreateButton() {
+  const valid = buildings.filter(b => b.status !== "err").length;
+  $("bCreate").disabled = !(valid && startPoint);
+}
+
+// Panel values fill in rows without their own Floors / FloorHeight; re-run when they change
+function applyDefaults() {
+  const defFloors = Math.max(1, Math.round(num($("bFloors").value) || 1));
+  const defHeight = parseFeet($("bHeight").value) > 0 ? parseFeet($("bHeight").value) : 10;
+  for (const b of buildings) {
+    b.nFloors = Number.isFinite(b.floors) && b.floors >= 1 ? Math.round(b.floors) : defFloors;
+    b.h = Number.isFinite(b.floorHeight) && b.floorHeight > 0 ? b.floorHeight : defHeight;
+  }
+  renderBuildings();
+}
+for (const id of ["bFloors", "bHeight"]) $(id).addEventListener("input", () => { if (buildings.length) applyDefaults(); });
+
+$("bPreview").onclick = async () => {
+  buildings = parseBuildings($("input").value);
+  if (!buildings.length) { bLog("Nothing to preview. Paste the table (with header) at the top."); renderBuildings(); return; }
+  try { await loadProjectFunctions(); } catch (e) { bLog("Could not read project functions: " + (e?.message ?? e)); }
+  const byName = new Map(projectFunctions.map(f => [String(f.name ?? "").toLowerCase(), f]));
+
+  for (const b of buildings) {
+    const fn = byName.get(b.functionName.toLowerCase());
+    b.functionId = fn?.id ?? "unspecified";
+    if (!(b.w > 0 && b.l > 0)) { b.status = "err"; b.statusText = "invalid W or L"; }
+    else if (b.functionName && !fn) { b.status = "skip"; b.statusText = `function "${b.functionName}" not found → Unspecified`; }
+    else { b.status = "new"; b.statusText = "ready"; }
+  }
+  applyDefaults();
+  updateCreateButton();
+  const ready = buildings.filter(b => b.status !== "err").length;
+  bLog(`${ready} of ${buildings.length} buildings ready.` + (startPoint ? "" : " Pick a start point next."));
+};
+
+$("bPick").onclick = async () => {
+  bLog("Click a point in the scene (Esc to cancel)…");
+  const p = await Forma.designTool.getPoint();
+  if (!p) { bLog("Point selection cancelled."); return; }
+  startPoint = p;
+  updateCreateButton();
+  bLog(`Start point: x ${fmtFtIn(p.x / FT)}, y ${fmtFtIn(p.y / FT)}. Buildings will be laid out along +X from here.`);
+};
+
+// One plan per building: a single unit covering the footprint, carrying the function.
+// Footprint is centered on the building origin, counterclockwise (required by Forma).
+function floorStackRequest(b, i) {
+  const hw = b.w * FT / 2, hl = b.l * FT / 2;   // Forma works in meters
+  const planId = `plan-${i}`;
+  const vertices = [
+    { id: "v1", x: -hw, y: -hl },
+    { id: "v2", x:  hw, y: -hl },
+    { id: "v3", x:  hw, y:  hl },
+    { id: "v4", x: -hw, y:  hl },
+  ];
+  return {
+    floors: Array.from({ length: b.nFloors }, () => ({ planId, height: b.h * FT })),
+    plans: [{
+      id: planId,
+      vertices,
+      units: [{ polygon: ["v1", "v2", "v3", "v4"], functionId: b.functionId, holes: [] }],
+    }],
+  };
+}
+
+$("bCreate").onclick = async () => {
+  $("bCreate").disabled = true;
+  applyDefaults();
+  const todo = buildings.filter(b => b.status !== "err");
+  try {
+    // Equal spacing like the Dynamo graph: largest dimension + gap
+    const gap = Math.max(0, parseFeet($("bGap").value) || 0);
+    const step = (Math.max(...todo.flatMap(b => [b.w, b.l])) + gap) * FT;   // feet → meters
+
+    // Ground each building: terrain height difference relative to the picked point
+    bLog("Reading terrain…");
+    const baseElev = await Forma.terrain.getElevationAt({ x: startPoint.x, y: startPoint.y });
+    const positions = [];
+    for (let i = 0; i < todo.length; i++) {
+      const x = startPoint.x + i * step, y = startPoint.y;
+      const elev = await Forma.terrain.getElevationAt({ x, y });
+      positions.push({ x, y, z: startPoint.z + (elev - baseElev) });
+    }
+
+    bLog(`Creating ${todo.length} buildings…`);
+    const { urns } = await Forma.elements.floorStack.createFromFloorsBatch(todo.map(floorStackRequest));
+
+    // Column-major 4x4, translation in the last column
+    const operations = urns.map((urn, i) => ({
+      type: "add",
+      urn,
+      name: todo[i].functionName || `Building ${todo[i].index}`,
+      transform: [1,0,0,0, 0,1,0,0, 0,0,1,0, positions[i].x, positions[i].y, positions[i].z, 1],
+    }));
+    await Forma.proposal.updateElements({ operations });
+
+    todo.forEach(b => { b.status = "ok"; b.statusText = "created"; });
+    renderBuildings();
+    bLog(`Done: ${todo.length} buildings added to the proposal.`);
+  } catch (e) {
+    bLog("Failed: " + (e?.message ?? e));
+    updateCreateButton();
+  }
+};
+</script>
+</body>
+</html>
