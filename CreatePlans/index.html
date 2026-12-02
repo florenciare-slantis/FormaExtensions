@@ -29,7 +29,7 @@
 </style>
 </head>
 <body>
-  <h1>Plans by level <span style="font-weight:400;color:var(--m);font-size:12px">v3</span></h1>
+  <h1>Plans by level <span style="font-weight:400;color:var(--m);font-size:12px">v4</span></h1>
   <p class="hint">Exports one SVG plan per level of the current proposal: floors and units in their function colors, labeled with function and area (ft²), with the site limit, north arrow and a scale bar in feet. Levels are counted per building from the ground up, so level 1 is every building's first floor even on sloped terrain.</p>
 
   <div class="row"><button id="pGenerate">Generate plans</button></div>
@@ -100,12 +100,31 @@ function functionIdsIn(el) {
 }
 
 const bbox = (r) => [Math.min(...r.map(p => p[0])), Math.min(...r.map(p => p[1])), Math.max(...r.map(p => p[0])), Math.max(...r.map(p => p[1]))];
-// Two regions stack if their boxes overlap by more than half of the smaller one
+// Point-in-polygon (ray casting) against the outer ring
+function inside([x, y], ring) {
+  let hit = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [xi, yi] = ring[i], [xj, yj] = ring[j];
+    if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) hit = !hit;
+  }
+  return hit;
+}
+// Two regions stack if most of the smaller one's real area lies inside the other.
+// Bounding boxes alone fail for L-shapes and notches (a piece sitting in a notch).
 function overlaps(a, b) {
-  const w = Math.min(a[2], b[2]) - Math.max(a[0], b[0]), h = Math.min(a[3], b[3]) - Math.max(a[1], b[1]);
-  if (w <= 0 || h <= 0) return false;
-  const small = Math.min((a[2] - a[0]) * (a[3] - a[1]), (b[2] - b[0]) * (b[3] - b[1]));
-  return small > 0 && (w * h) / small > 0.5;
+  const [ba, bb] = [a.box, b.box];
+  if (Math.min(ba[2], bb[2]) <= Math.max(ba[0], bb[0]) || Math.min(ba[3], bb[3]) <= Math.max(ba[1], bb[1])) return false;
+  const areaA = (ba[2] - ba[0]) * (ba[3] - ba[1]), areaB = (bb[2] - bb[0]) * (bb[3] - bb[1]);
+  const [small, big] = areaA <= areaB ? [a, b] : [b, a];
+  const N = 9, [x0, y0, x1, y1] = small.box;
+  let inSmall = 0, inBoth = 0;
+  for (let i = 0; i < N; i++) for (let j = 0; j < N; j++) {
+    const pt = [x0 + (x1 - x0) * (i + 0.5) / N, y0 + (y1 - y0) * (j + 0.5) / N];
+    if (!inside(pt, small.rings[0])) continue;
+    inSmall++;
+    if (inside(pt, big.rings[0])) inBoth++;
+  }
+  return inSmall > 0 && inBoth / inSmall > 0.5;
 }
 const ringArea = (r) => { let a = 0; for (let i = 0; i < r.length; i++) { const [x1, y1] = r[i], [x2, y2] = r[(i + 1) % r.length]; a += x1 * y2 - x2 * y1; } return a / 2; };
 
@@ -243,7 +262,7 @@ $("pGenerate").onclick = async () => {
     for (let i = 0; i < stack.length; i++) {
       const f = stack[i];
       let lvl = 1;
-      for (let j = 0; j < i; j++) if (overlaps(stack[j].box, f.box)) lvl = Math.max(lvl, stack[j].level + 1);
+      for (let j = 0; j < i; j++) if (overlaps(stack[j], f)) lvl = Math.max(lvl, stack[j].level + 1);
       f.level = lvl;
       (levels.get(lvl) ?? levels.set(lvl, []).get(lvl)).push(f);
     }
