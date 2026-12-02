@@ -29,7 +29,7 @@
 </style>
 </head>
 <body>
-  <h1>Plans by level</h1>
+  <h1>Plans by level <span style="font-weight:400;color:var(--m);font-size:12px">v3</span></h1>
   <p class="hint">Exports one SVG plan per level of the current proposal: floors and units in their function colors, labeled with function and area (ft²), with the site limit, north arrow and a scale bar in feet. Levels are counted per building from the ground up, so level 1 is every building's first floor even on sloped terrain.</p>
 
   <div class="row"><button id="pGenerate">Generate plans</button></div>
@@ -231,23 +231,21 @@ $("pGenerate").onclick = async () => {
     const colorById = new Map(projectFunctions.map(f => [f.id, f.color ?? f.colorHex]));
     const nameById = new Map(projectFunctions.map(f => [f.id, f.name]));
 
-    // Level = stacking order within each building. Forma doesn't always give each
-    // floor its own elevation, so a region sitting on top of an earlier region
-    // (same building, overlapping footprint) goes one level up. Floors are stored
-    // bottom to top; real elevations, when present, sort first.
+    // Level = stacking order across the whole proposal. Forma doesn't always give
+    // each floor its own elevation, and storeys may be separate elements, so a
+    // region sitting on top of an earlier overlapping region goes one level up.
+    // Floors are stored bottom to top; real elevations, when present, sort first.
     const byBuilding = new Map();
     for (const f of floors) (byBuilding.get(f.building) ?? byBuilding.set(f.building, []).get(f.building)).push(f);
+    floors.forEach((f, i) => { f.order = i; f.box = bbox(f.rings[0]); });
+    const stack = [...floors].sort((a, b) => (a.z - b.z) || (a.order - b.order));
     const levels = new Map();
-    for (const list of byBuilding.values()) {
-      list.forEach((f, i) => { f.order = i; f.box = bbox(f.rings[0]); });
-      list.sort((a, b) => (a.z - b.z) || (a.order - b.order));
-      for (let i = 0; i < list.length; i++) {
-        const f = list[i];
-        let lvl = 1;
-        for (let j = 0; j < i; j++) if (overlaps(list[j].box, f.box)) lvl = Math.max(lvl, list[j].level + 1);
-        f.level = lvl;
-        (levels.get(lvl) ?? levels.set(lvl, []).get(lvl)).push(f);
-      }
+    for (let i = 0; i < stack.length; i++) {
+      const f = stack[i];
+      let lvl = 1;
+      for (let j = 0; j < i; j++) if (overlaps(stack[j].box, f.box)) lvl = Math.max(lvl, stack[j].level + 1);
+      f.level = lvl;
+      (levels.get(lvl) ?? levels.set(lvl, []).get(lvl)).push(f);
     }
 
     // Same frame for every level so the sheets overlay
@@ -272,7 +270,8 @@ $("pGenerate").onclick = async () => {
     pLog(`${plans.length} level(s) from ${byBuilding.size} building(s).` +
       (unassigned ? ` ${unassigned} floor region(s) have no function and are shown gray.` : "") +
       (linked ? ` ${linked} building(s) use linked floor data and were skipped.` : "") +
-      "\n\nPer building: " + [...byBuilding.values()].map(list => Math.max(...list.map(f => f.level))).join(", ") + " level(s)");
+      `\n\nRead ${floors.length} floor region(s) from ${byBuilding.size} element(s); ` +
+      `${new Set(floors.map(f => f.z.toFixed(2))).size} distinct height(s).`);
   } catch (e) {
     pLog("Failed: " + (e?.message ?? e));
   }
