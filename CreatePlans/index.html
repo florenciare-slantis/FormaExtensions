@@ -99,6 +99,14 @@ function functionIdsIn(el) {
   return ids;
 }
 
+const bbox = (r) => [Math.min(...r.map(p => p[0])), Math.min(...r.map(p => p[1])), Math.max(...r.map(p => p[0])), Math.max(...r.map(p => p[1]))];
+// Two regions stack if their boxes overlap by more than half of the smaller one
+function overlaps(a, b) {
+  const w = Math.min(a[2], b[2]) - Math.max(a[0], b[0]), h = Math.min(a[3], b[3]) - Math.max(a[1], b[1]);
+  if (w <= 0 || h <= 0) return false;
+  const small = Math.min((a[2] - a[0]) * (a[3] - a[1]), (b[2] - b[0]) * (b[3] - b[1]));
+  return small > 0 && (w * h) / small > 0.5;
+}
 const ringArea = (r) => { let a = 0; for (let i = 0; i < r.length; i++) { const [x1, y1] = r[i], [x2, y2] = r[(i + 1) % r.length]; a += x1 * y2 - x2 * y1; } return a / 2; };
 
 async function collectFloors() {
@@ -109,15 +117,18 @@ async function collectFloors() {
   if (!root) throw new Error("Could not read the proposal.");
 
   const floors = [];          // { building, z, rings (world xy), functionId }
-  let linked = 0, building = 0;
+  let linked = 0;
+  const buildings = new Set();
 
-  const walk = (el, m, inheritedFn) => {
+  // top = the proposal-level element this one belongs to; floors are grouped by it
+  const walk = (el, m, inheritedFn, top) => {
     const ids = functionIdsIn(el);
     const fn = el.properties?.functionId ?? (ids.size === 1 ? [...ids][0] : inheritedFn);
     const gfa = el.representations?.grossFloorAreaPolygons;
     if (gfa?.type === "linked") linked++;
     if (gfa?.type === "embedded-json" && Array.isArray(gfa.data)) {
-      const id = building++;
+      const id = top ?? el.urn;
+      buildings.add(id);
       for (const p of gfa.data) {
         const rings = (p.grossFloorPolygon ?? []).map(r => r.map(([x, y]) => apply(m, x, y, p.elevation ?? 0)));
         if (!rings.length) continue;
@@ -126,10 +137,10 @@ async function collectFloors() {
     }
     for (const ch of el.children ?? []) {
       const child = elements[ch.urn];
-      if (child) walk(child, mul(m, ch.transform ?? IDENTITY), fn);
+      if (child) walk(child, mul(m, ch.transform ?? IDENTITY), fn, top ?? `${ch.key ?? ch.urn}`);
     }
   };
-  walk(root, IDENTITY, null);
+  walk(root, IDENTITY, null, null);
   return { floors, linked };
 }
 
@@ -220,14 +231,21 @@ $("pGenerate").onclick = async () => {
     const colorById = new Map(projectFunctions.map(f => [f.id, f.color ?? f.colorHex]));
     const nameById = new Map(projectFunctions.map(f => [f.id, f.name]));
 
-    // Level = floor index within each building (ground up)
+    // Level = stacking order within each building. Forma doesn't always give each
+    // floor its own elevation, so a region sitting on top of an earlier region
+    // (same building, overlapping footprint) goes one level up. Floors are stored
+    // bottom to top; real elevations, when present, sort first.
     const byBuilding = new Map();
     for (const f of floors) (byBuilding.get(f.building) ?? byBuilding.set(f.building, []).get(f.building)).push(f);
     const levels = new Map();
     for (const list of byBuilding.values()) {
-      const zs = [...new Set(list.map(f => Math.round(f.z * 100) / 100))].sort((a, b) => a - b);
-      for (const f of list) {
-        const lvl = zs.indexOf(Math.round(f.z * 100) / 100) + 1;
+      list.forEach((f, i) => { f.order = i; f.box = bbox(f.rings[0]); });
+      list.sort((a, b) => (a.z - b.z) || (a.order - b.order));
+      for (let i = 0; i < list.length; i++) {
+        const f = list[i];
+        let lvl = 1;
+        for (let j = 0; j < i; j++) if (overlaps(list[j].box, f.box)) lvl = Math.max(lvl, list[j].level + 1);
+        f.level = lvl;
         (levels.get(lvl) ?? levels.set(lvl, []).get(lvl)).push(f);
       }
     }
@@ -253,7 +271,8 @@ $("pGenerate").onclick = async () => {
     const unassigned = floors.filter(f => !f.functionId).length;
     pLog(`${plans.length} level(s) from ${byBuilding.size} building(s).` +
       (unassigned ? ` ${unassigned} floor region(s) have no function and are shown gray.` : "") +
-      (linked ? ` ${linked} building(s) use linked floor data and were skipped.` : ""));
+      (linked ? ` ${linked} building(s) use linked floor data and were skipped.` : "") +
+      "\n\nPer building: " + [...byBuilding.values()].map(list => Math.max(...list.map(f => f.level))).join(", ") + " level(s)");
   } catch (e) {
     pLog("Failed: " + (e?.message ?? e));
   }
