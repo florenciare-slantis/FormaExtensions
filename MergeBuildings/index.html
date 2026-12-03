@@ -37,7 +37,7 @@
 </style>
 </head>
 <body>
-  <h1>Merge buildings <span style="font-weight:400;color:var(--m);font-size:12px">v4</span></h1>
+  <h1>Merge buildings <span style="font-weight:400;color:var(--m);font-size:12px">v6</span></h1>
   <p class="hint">Turns the buildings you have selected into one basic building. Each original becomes a unit with its previous outline and function, so the old building edges become the divisions. Buildings that touch are merged together; separate groups each become their own building. The originals are replaced.</p>
 
   <div class="row"><button id="mRead">Read selection</button></div>
@@ -271,7 +271,7 @@ function buildRequest(group, heightM) {
     const units = regs.map(r => {
       const rings = r.rings.map(cleanRing).map((ring, k) => {
         const ccw = signedArea(ring) > 0;
-        const oriented = (k === 0) === ccw ? ring : [...ring].reverse();
+        const oriented = ccw ? ring : [...ring].reverse();   // Forma wants outer rings AND holes counterclockwise
         return oriented.map(vid);
       });
       return { rings, functionId: r.functionId ?? "unspecified" };
