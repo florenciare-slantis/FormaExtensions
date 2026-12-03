@@ -1,0 +1,345 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Merge Buildings</title>
+<style>
+  :root { --b:#0696D7; --t:#3C3C3C; --m:#6B6B6B; --l:#E5E5E5; --ok:#2E7D32; --err:#C62828; }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 14px; font: 13px/1.4 "Artifakt Element", "Segoe UI", Arial, sans-serif; color: var(--t); }
+  h1 { font-size: 15px; margin: 0 0 4px; }
+  p.hint { margin: 0 0 10px; color: var(--m); }
+  textarea { width: 100%; height: 130px; padding: 8px; font: 12px/1.4 Consolas, monospace; border: 1px solid var(--l); border-radius: 4px; resize: vertical; }
+  .row { display: flex; gap: 8px; margin: 10px 0; flex-wrap: wrap; }
+  button { padding: 6px 12px; border: 1px solid var(--b); background: #fff; color: var(--b); border-radius: 4px; cursor: pointer; font: inherit; }
+  button.primary { background: var(--b); color: #fff; }
+  button:disabled { opacity: .45; cursor: default; }
+  table { width: 100%; border-collapse: collapse; margin-top: 6px; }
+  th, td { text-align: left; padding: 5px 6px; border-bottom: 1px solid var(--l); vertical-align: middle; }
+  th { font-weight: 600; color: var(--m); font-size: 12px; }
+  .sw { display: inline-block; width: 14px; height: 14px; border: 1px solid #0003; border-radius: 3px; vertical-align: middle; }
+  .st-new { color: var(--b); } .st-skip { color: var(--m); } .st-ok { color: var(--ok); } .st-err { color: var(--err); }
+  code { font-size: 11px; background: #F5F5F5; padding: 1px 4px; border-radius: 3px; }
+  #log { margin-top: 8px; color: var(--m); white-space: pre-wrap; }
+  h2 { font-size: 13px; margin: 16px 0 4px; }
+  .plan { border: 1px solid var(--l); border-radius: 4px; padding: 6px; margin: 8px 0; }
+  .plan img { width: 100%; display: block; background: #fff; }
+  .plan .bar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; font-weight: 600; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 14px; margin-top: 8px; }
+  .grid label { display: flex; justify-content: space-between; align-items: center; gap: 6px; font-size: 12px; }
+  .grid input[type=number] { width: 64px; } .grid select { max-width: 150px; }
+  .grid input[type=color] { width: 40px; height: 22px; padding: 0; border: 1px solid var(--l); }
+  .group { border: 1px solid var(--l); border-radius: 4px; padding: 8px; margin: 8px 0; }
+  .group b { display: block; margin-bottom: 4px; }
+  .chip { display: inline-flex; align-items: center; gap: 4px; margin: 2px 8px 2px 0; font-size: 12px; }
+  .warn { color: var(--err); font-size: 12px; margin-top: 4px; }
+</style>
+</head>
+<body>
+  <h1>Merge buildings <span style="font-weight:400;color:var(--m);font-size:12px">v1</span></h1>
+  <p class="hint">Turns the buildings you have selected into one basic building. Each original becomes a unit with its previous outline and function, so the old building edges become the divisions. Buildings that touch are merged together; separate groups each become their own building. The originals are replaced.</p>
+
+  <div class="row"><button id="mRead">Read selection</button></div>
+
+  <div id="mGroups"></div>
+
+  <div class="row" id="mActions" hidden>
+    <label>Floor height <input id="mHeight" type="text" value="10'-0&quot;" style="width:80px"></label>
+    <button id="mMerge" class="primary">Merge</button>
+  </div>
+
+  <div id="mLog" style="margin-top:8px;color:var(--m);white-space:pre-wrap"></div>
+
+<script type="module">
+import { Forma } from "https://esm.sh/forma-embedded-view-sdk/auto";
+
+const $ = (id) => document.getElementById(id);
+const FT = 0.3048;          // meters per foot; the Forma API is metric
+const TOL = 0.05;           // 5 cm (~2"): vertices closer than this are the same point; buildings closer than this touch
+const mLog = (msg) => { $("mLog").textContent = msg; };
+let projectFunctions = [];
+let groups = [];
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" }[c]));
+}
+function extractFunctions(res) {
+  if (Array.isArray(res)) return res;
+  if (!res || typeof res !== "object") return [];
+  for (const key of ["buildingFunctions", "functions"]) if (Array.isArray(res[key])) return res[key];
+  return Object.values(res).find(Array.isArray) ?? [];
+}
+function parseFeet(v) {
+  const s = String(v ?? "").trim().replace(/[′’]/g, "'").replace(/[″”]|''/g, '"').replace(",", ".");
+  if (!s) return NaN;
+  if (/^-?\d+(\.\d+)?$/.test(s)) return parseFloat(s);
+  const m = s.match(/^(?:(\d+(?:\.\d+)?)\s*')?\s*-?\s*(?:(\d+(?:\.\d+)?)?\s*(?:(\d+)\/(\d+))?\s*")?$/);
+  if (!m || (!m[1] && !m[2] && !m[3])) return NaN;
+  return parseFloat(m[1] ?? 0) + (parseFloat(m[2] ?? 0) + (m[3] ? parseInt(m[3]) / parseInt(m[4]) : 0)) / 12;
+}
+
+const IDENTITY = [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1];
+// Column-major 4x4 multiply: a * b
+function mul(a, b) {
+  const r = new Array(16).fill(0);
+  for (let c = 0; c < 4; c++)
+    for (let row = 0; row < 4; row++)
+      for (let k = 0; k < 4; k++) r[c * 4 + row] += a[k * 4 + row] * b[c * 4 + k];
+  return r;
+}
+const apply = (m, x, y, z) => [m[0]*x + m[4]*y + m[8]*z + m[12], m[1]*x + m[5]*y + m[9]*z + m[13], m[2]*x + m[6]*y + m[10]*z + m[14]];
+
+// Collect every functionId found in an element's properties and embedded JSON representations
+function functionIdsIn(el) {
+  const ids = new Set();
+  if (el?.properties?.functionId) ids.add(el.properties.functionId);
+  const scan = (v, depth = 0) => {
+    if (!v || typeof v !== "object" || depth > 8) return;
+    if (Array.isArray(v)) { v.forEach(x => scan(x, depth + 1)); return; }
+    if (typeof v.functionId === "string") ids.add(v.functionId);
+    Object.values(v).forEach(x => scan(x, depth + 1));
+  };
+  for (const rep of Object.values(el?.representations ?? {})) if (rep?.type === "embedded-json") scan(rep.data);
+  return ids;
+}
+
+const bbox = (r) => [Math.min(...r.map(p => p[0])), Math.min(...r.map(p => p[1])), Math.max(...r.map(p => p[0])), Math.max(...r.map(p => p[1]))];
+// Point-in-polygon (ray casting) against the outer ring
+function inside([x, y], ring) {
+  let hit = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [xi, yi] = ring[i], [xj, yj] = ring[j];
+    if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) hit = !hit;
+  }
+  return hit;
+}
+// Two regions stack if most of the smaller one's real area lies inside the other.
+// Bounding boxes alone fail for L-shapes and notches (a piece sitting in a notch).
+function overlaps(a, b) {
+  const [ba, bb] = [a.box, b.box];
+  if (Math.min(ba[2], bb[2]) <= Math.max(ba[0], bb[0]) || Math.min(ba[3], bb[3]) <= Math.max(ba[1], bb[1])) return false;
+  const areaA = (ba[2] - ba[0]) * (ba[3] - ba[1]), areaB = (bb[2] - bb[0]) * (bb[3] - bb[1]);
+  const [small, big] = areaA <= areaB ? [a, b] : [b, a];
+  const N = 9, [x0, y0, x1, y1] = small.box;
+  let inSmall = 0, inBoth = 0;
+  for (let i = 0; i < N; i++) for (let j = 0; j < N; j++) {
+    const pt = [x0 + (x1 - x0) * (i + 0.5) / N, y0 + (y1 - y0) * (j + 0.5) / N];
+    if (!inside(pt, small.rings[0])) continue;
+    inSmall++;
+    if (inside(pt, big.rings[0])) inBoth++;
+  }
+  return inSmall > 0 && inBoth / inSmall > 0.5;
+}
+const ringArea = (r) => { let a = 0; for (let i = 0; i < r.length; i++) { const [x1, y1] = r[i], [x2, y2] = r[(i + 1) % r.length]; a += x1 * y2 - x2 * y1; } return a / 2; };
+
+
+// ---------------------------------------------------------------------------
+// Read: every floor region in the proposal, tagged with its top-level path
+// ---------------------------------------------------------------------------
+async function readRegions() {
+  const rootUrn = await Forma.proposal.getRootUrn();
+  const res = await Forma.elements.get({ urn: rootUrn, recursive: true });
+  const elements = res.elements ?? {};
+  const root = res.element ?? elements[rootUrn];
+  const regions = [];   // { top, rings, z, functionId, multiFn }
+  const walk = (el, m, inheritedFn, path, top) => {
+    const ids = functionIdsIn(el);
+    const fn = el.properties?.functionId ?? (ids.size === 1 ? [...ids][0] : inheritedFn);
+    const gfa = el.representations?.grossFloorAreaPolygons;
+    if (gfa?.type === "embedded-json" && Array.isArray(gfa.data)) {
+      for (const p of gfa.data) {
+        const rings3 = (p.grossFloorPolygon ?? []).map(r => r.map(([x, y]) => apply(m, x, y, p.elevation ?? 0)));
+        if (!rings3.length) continue;
+        regions.push({ top, z: rings3[0][0][2], rings: rings3.map(r => r.map(([x, y]) => [x, y])), functionId: fn, multiFn: !fn && ids.size > 1 });
+      }
+    }
+    for (const ch of el.children ?? []) {
+      const child = elements[ch.urn];
+      const childPath = `${path}/${ch.key}`;
+      if (child) walk(child, mul(m, ch.transform ?? IDENTITY), fn, childPath, top ?? childPath);
+    }
+  };
+  walk(root, IDENTITY, null, "root", null);
+  return regions;
+}
+
+// Stack regions into levels (same rule as the Plans extension)
+function assignLevels(regions) {
+  regions.forEach((f, i) => { f.order = i; f.box = bbox(f.rings[0]); });
+  const stack = [...regions].sort((a, b) => (a.z - b.z) || (a.order - b.order));
+  for (let i = 0; i < stack.length; i++) {
+    let lvl = 1;
+    for (let j = 0; j < i; j++) if (overlaps(stack[j], stack[i])) lvl = Math.max(lvl, stack[j].level + 1);
+    stack[i].level = lvl;
+  }
+}
+
+// Two buildings touch if any of their outlines come within TOL of each other
+function touches(ra, rb) {
+  const near = (A, B) => A.some(p => distToRing(p, B) < TOL);
+  for (const a of ra) for (const b of rb) {
+    if (a.level !== b.level) continue;
+    const A = a.rings[0], B = b.rings[0];
+    const [ax0, ay0, ax1, ay1] = a.box, [bx0, by0, bx1, by1] = b.box;
+    if (ax0 > bx1 + TOL || bx0 > ax1 + TOL || ay0 > by1 + TOL || by0 > ay1 + TOL) continue;
+    if (near(A, B) || near(B, A) || overlaps(a, b)) return true;
+  }
+  return false;
+}
+function distToRing([x, y], ring) {
+  let d = Infinity;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [ax, ay] = ring[j], [bx, by] = ring[i], dx = bx - ax, dy = by - ay;
+    const t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1)));
+    d = Math.min(d, Math.hypot(x - ax - t * dx, y - ay - t * dy));
+  }
+  return d;
+}
+
+function groupBuildings(selectedTops, regions) {
+  const byTop = new Map();
+  for (const r of regions) if (selectedTops.has(r.top)) (byTop.get(r.top) ?? byTop.set(r.top, []).get(r.top)).push(r);
+  const tops = [...byTop.keys()];
+  const parent = new Map(tops.map(t => [t, t]));
+  const find = (t) => parent.get(t) === t ? t : (parent.set(t, find(parent.get(t))), parent.get(t));
+  for (let i = 0; i < tops.length; i++) for (let j = i + 1; j < tops.length; j++)
+    if (find(tops[i]) !== find(tops[j]) && touches(byTop.get(tops[i]), byTop.get(tops[j]))) parent.set(find(tops[i]), find(tops[j]));
+  const out = new Map();
+  for (const t of tops) (out.get(find(t)) ?? out.set(find(t), []).get(find(t))).push(t);
+  return [...out.values()].map(ts => ({ tops: ts, regions: ts.flatMap(t => byTop.get(t)) }));
+}
+
+// ---------------------------------------------------------------------------
+// Build: one floor plan per level, one unit per original region, shared
+// vertices where buildings meet (snapped, with T-junctions split) so the
+// units tile the floor cleanly.
+// ---------------------------------------------------------------------------
+const signedArea = (r) => { let a = 0; for (let i = 0; i < r.length; i++) { const [x1, y1] = r[i], [x2, y2] = r[(i + 1) % r.length]; a += x1 * y2 - x2 * y1; } return a / 2; };
+function cleanRing(r) {
+  const out = [];
+  for (const p of r) if (!out.length || Math.hypot(p[0] - out.at(-1)[0], p[1] - out.at(-1)[1]) > 1e-9) out.push(p);
+  if (out.length > 1 && Math.hypot(out[0][0] - out.at(-1)[0], out[0][1] - out.at(-1)[1]) < 1e-9) out.pop();
+  return out;
+}
+
+function buildRequest(group, heightM) {
+  const levelsN = Math.max(...group.regions.map(r => r.level));
+  const all = group.regions.flatMap(r => r.rings.flat());
+  const ox = Math.min(...all.map(p => p[0])), oy = Math.min(...all.map(p => p[1]));
+  const baseZ = Math.min(...group.regions.filter(r => r.level === 1).map(r => r.z));
+  const plans = [], floors = [];
+
+  for (let lvl = 1; lvl <= levelsN; lvl++) {
+    const regs = group.regions.filter(r => r.level === lvl);
+    const verts = [];   // { id, x, y }
+    const vid = ([x, y]) => {
+      const lx = x - ox, ly = y - oy;
+      let v = verts.find(v => Math.hypot(v.x - lx, v.y - ly) < TOL);
+      if (!v) { v = { id: `v${verts.length + 1}`, x: lx, y: ly }; verts.push(v); }
+      return v;
+    };
+    // 1. snap every ring onto shared vertices; outer rings CCW, holes CW
+    const units = regs.map(r => {
+      const rings = r.rings.map(cleanRing).map((ring, k) => {
+        const ccw = signedArea(ring) > 0;
+        const oriented = (k === 0) === ccw ? ring : [...ring].reverse();
+        return oriented.map(vid);
+      });
+      return { rings, functionId: r.functionId ?? "unspecified" };
+    });
+    // 2. split edges where another unit's vertex lies on them (T-junctions)
+    const split = (ring) => {
+      const out = [];
+      for (let i = 0; i < ring.length; i++) {
+        const a = ring[i], b = ring[(i + 1) % ring.length];
+        out.push(a);
+        const dx = b.x - a.x, dy = b.y - a.y, len2 = dx * dx + dy * dy;
+        const on = verts.filter(v => v !== a && v !== b).map(v => {
+          const t = ((v.x - a.x) * dx + (v.y - a.y) * dy) / (len2 || 1);
+          const d = Math.hypot(v.x - a.x - t * dx, v.y - a.y - t * dy);
+          return { v, t, d };
+        }).filter(o => o.t > 1e-6 && o.t < 1 - 1e-6 && o.d < TOL).sort((p, q) => p.t - q.t);
+        out.push(...on.map(o => o.v));
+      }
+      return out.filter((v, i, arr) => v !== arr[(i + 1) % arr.length]);
+    };
+    const planId = `plan-${lvl}`;
+    plans.push({
+      id: planId,
+      vertices: verts.map(({ id, x, y }) => ({ id, x, y })),
+      units: units.map(u => ({
+        polygon: split(u.rings[0]).map(v => v.id),
+        holes: u.rings.slice(1).map(h => split(h).map(v => v.id)),
+        functionId: u.functionId,
+      })),
+    });
+    floors.push({ planId, height: heightM });
+  }
+  return { request: { floors, plans }, transform: [1,0,0,0, 0,1,0,0, 0,0,1,0, ox, oy, baseZ, 1], levelsN };
+}
+
+// ---------------------------------------------------------------------------
+// UI
+// ---------------------------------------------------------------------------
+$("mRead").onclick = async () => {
+  $("mGroups").innerHTML = ""; $("mActions").hidden = true; groups = [];
+  try {
+    mLog("Reading selection…");
+    const selected = await Forma.selection.getSelection();
+    const tops = new Set((selected ?? []).map(p => p.split("/").slice(0, 2).join("/")));
+    if (tops.size < 2) { mLog("Select at least two buildings in Forma, then click Read selection."); return; }
+    const [regions] = await Promise.all([readRegions(), Forma.settings.get().then(r => { projectFunctions = extractFunctions(r); }).catch(() => {})]);
+    assignLevels(regions);
+    groups = groupBuildings(tops, regions);
+    const unreadable = [...tops].filter(t => !regions.some(r => r.top === t)).length;
+    groups = groups.filter(g => g.tops.length > 1);   // a lone building has nothing to merge with
+    const singles = [...tops].length - unreadable - groups.reduce((s, g) => s + g.tops.length, 0);
+
+    const fnName = new Map(projectFunctions.map(f => [f.id, f])), lines = [];
+    groups.forEach((g, i) => {
+      const lv = Math.max(...g.regions.map(r => r.level));
+      const fns = [...new Set(g.regions.map(r => r.functionId ?? "unspecified"))];
+      const missing = g.regions.filter(r => !r.functionId).length;
+      const card = document.createElement("div");
+      card.className = "group";
+      card.innerHTML = `<b>Group ${i + 1}: ${g.tops.length} buildings → 1 building, ${lv} level(s)</b>` +
+        fns.map(id => { const f = fnName.get(id); return `<span class="chip"><span class="sw" style="background:${f?.color ?? "#D9D9D9"}"></span>${escapeHtml(f?.name ?? id)}</span>`; }).join("") +
+        (missing ? `<div class="warn">${missing} region(s) have no readable function and will be Unspecified.</div>` : "");
+      $("mGroups").appendChild(card);
+    });
+    if (singles) lines.push(`${singles} selected building(s) don't touch any other and will be left as they are.`);
+    if (unreadable) lines.push(`${unreadable} selected item(s) have no floor data (not a building, or linked data) and will be left as they are.`);
+    $("mActions").hidden = groups.length === 0;
+    mLog(groups.length ? `${groups.length} merged building(s) will be created.\n` + lines.join("\n") : "Nothing to merge: none of the selected buildings touch.\n" + lines.join("\n"));
+  } catch (e) { mLog("Failed: " + (e?.message ?? e)); }
+};
+
+$("mMerge").onclick = async () => {
+  const hFt = parseFeet($("mHeight").value);
+  if (!(hFt > 0)) { mLog("Enter a valid floor height, e.g. 10'-0\"."); return; }
+  $("mMerge").disabled = true;
+  try {
+    const built = groups.map(g => buildRequest(g, hFt * FT));
+    mLog("Creating merged buildings…");
+    const { urns } = await Forma.elements.floorStack.createFromFloorsBatch(built.map(b => b.request));
+    const ops = [
+      ...groups.flatMap(g => g.tops.map(path => ({ type: "remove", path }))),
+      ...urns.map((urn, i) => ({ type: "add", urn, name: `Merged building ${i + 1}`, transform: built[i].transform })),
+    ];
+    try {
+      await Forma.proposal.updateElements({ operations: ops });
+    } catch {
+      // Fallback if batched remove isn't supported: add first, then remove one by one
+      for (const op of ops.filter(o => o.type === "add")) await Forma.proposal.addElement({ urn: op.urn, transform: op.transform, name: op.name });
+      for (const op of ops.filter(o => o.type === "remove")) await Forma.proposal.removeElement({ path: op.path });
+    }
+    $("mGroups").innerHTML = ""; $("mActions").hidden = true; groups = [];
+    mLog(`Done: ${urns.length} merged building(s) created; ${ops.filter(o => o.type === "remove").length} originals replaced.`);
+  } catch (e) {
+    mLog("Failed: " + (e?.message ?? e));
+  } finally { $("mMerge").disabled = false; }
+};
+</script>
+</body>
+</html>
