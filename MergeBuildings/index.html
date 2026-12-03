@@ -37,7 +37,7 @@
 </style>
 </head>
 <body>
-  <h1>Merge buildings <span style="font-weight:400;color:var(--m);font-size:12px">v2</span></h1>
+  <h1>Merge buildings <span style="font-weight:400;color:var(--m);font-size:12px">v3</span></h1>
   <p class="hint">Turns the buildings you have selected into one basic building. Each original becomes a unit with its previous outline and function, so the old building edges become the divisions. Buildings that touch are merged together; separate groups each become their own building. The originals are replaced.</p>
 
   <div class="row"><button id="mRead">Read selection</button></div>
@@ -58,6 +58,7 @@
 
 <script type="module">
 import { Forma } from "https://esm.sh/forma-embedded-view-sdk/auto";
+import pc from "https://esm.sh/polygon-clipping@0.15.7";
 
 const $ = (id) => document.getElementById(id);
 const FT = 0.3048;          // meters per foot; the Forma API is metric
@@ -236,12 +237,25 @@ function buildRequest(group, heightM) {
   const plans = [], floors = [];
 
   for (let lvl = 1; lvl <= levelsN; lvl++) {
-    const regs = group.regions.filter(r => r.level === lvl);
+    // Separate buildings may overlap slightly; units in one building can't.
+    // Earlier regions keep the shared area, later ones are trimmed; slivers dropped.
+    const regs = [], taken = [];
+    for (const r of group.regions.filter(r => r.level === lvl)) {
+      const poly = r.rings.map(cleanRing).filter(x => x.length >= 3).map(x => [...x, x[0]]);
+      if (!poly.length) continue;
+      const pieces = taken.length ? pc.difference(poly, ...taken) : [poly];
+      for (const piece of pieces) {
+        const rings = piece.map(cleanRing).filter(x => x.length >= 3);
+        if (rings.length && Math.abs(signedArea(rings[0])) - rings.slice(1).reduce((a, h) => a + Math.abs(signedArea(h)), 0) > 0.05)
+          regs.push({ rings, functionId: r.functionId });
+      }
+      taken.push(poly);
+    }
     const verts = [];   // { id, x, y }
     const vid = ([x, y]) => {
       const lx = x - ox, ly = y - oy;
       let v = verts.find(v => Math.hypot(v.x - lx, v.y - ly) < TOL);
-      if (!v) { v = { id: `v${verts.length + 1}`, x: lx, y: ly }; verts.push(v); }
+      if (!v) { v = { id: `L${lvl}v${verts.length + 1}`, x: lx, y: ly }; verts.push(v); }   // ids must be unique across all plans
       return v;
     };
     // 1. snap every ring onto shared vertices; outer rings CCW, holes CW
