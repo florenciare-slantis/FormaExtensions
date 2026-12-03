@@ -37,7 +37,7 @@
 </style>
 </head>
 <body>
-  <h1>Merge buildings <span style="font-weight:400;color:var(--m);font-size:12px">v1</span></h1>
+  <h1>Merge buildings <span style="font-weight:400;color:var(--m);font-size:12px">v2</span></h1>
   <p class="hint">Turns the buildings you have selected into one basic building. Each original becomes a unit with its previous outline and function, so the old building edges become the divisions. Buildings that touch are merged together; separate groups each become their own building. The originals are replaced.</p>
 
   <div class="row"><button id="mRead">Read selection</button></div>
@@ -50,6 +50,11 @@
   </div>
 
   <div id="mLog" style="margin-top:8px;color:var(--m);white-space:pre-wrap"></div>
+
+  <details id="mDebug" hidden style="margin-top:8px">
+    <summary style="cursor:pointer;color:var(--m)">Details</summary>
+    <textarea id="mDebugText" readonly style="height:160px;font-size:11px"></textarea>
+  </details>
 
 <script type="module">
 import { Forma } from "https://esm.sh/forma-embedded-view-sdk/auto";
@@ -315,17 +320,52 @@ $("mRead").onclick = async () => {
   } catch (e) { mLog("Failed: " + (e?.message ?? e)); }
 };
 
+// Drop anything Forma would reject: units with < 3 distinct corners, levels with no units
+function validate(req) {
+  const notes = [];
+  for (const pl of req.plans) {
+    const before = pl.units.length;
+    pl.units = pl.units.filter(u => new Set(u.polygon).size >= 3);
+    for (const u of pl.units) u.holes = u.holes.filter(h => new Set(h).size >= 3);
+    if (pl.units.length < before) notes.push(`${pl.id}: dropped ${before - pl.units.length} degenerate unit(s)`);
+    const used = new Set(pl.units.flatMap(u => [u.polygon, ...u.holes].flat()));
+    pl.vertices = pl.vertices.filter(v => used.has(v.id));
+  }
+  const ok = new Set(req.plans.filter(pl => pl.units.length).map(pl => pl.id));
+  req.floors = req.floors.filter(f => ok.has(f.planId));
+  req.plans = req.plans.filter(pl => ok.has(pl.id));
+  return notes;
+}
+
+function showDebug(obj) {
+  $("mDebug").hidden = false;
+  $("mDebugText").value = JSON.stringify(obj, null, 1);
+}
+
 $("mMerge").onclick = async () => {
   const hFt = parseFeet($("mHeight").value);
   if (!(hFt > 0)) { mLog("Enter a valid floor height, e.g. 10'-0\"."); return; }
+  if (!groups.length) { mLog("Nothing to merge yet. Select the buildings in Forma and click Read selection first."); return; }
   $("mMerge").disabled = true;
+  const results = [], notes = [];
   try {
-    const built = groups.map(g => buildRequest(g, hFt * FT));
-    mLog("Creating merged buildings…");
-    const { urns } = await Forma.elements.floorStack.createFromFloorsBatch(built.map(b => b.request));
+    for (let i = 0; i < groups.length; i++) {
+      const b = buildRequest(groups[i], hFt * FT);
+      notes.push(...validate(b.request).map(n => `Group ${i + 1} ${n}`));
+      if (!b.request.floors.length) { notes.push(`Group ${i + 1}: no usable floors, skipped.`); continue; }
+      mLog(`Creating merged building ${i + 1} of ${groups.length}…`);
+      try {
+        const res = await Forma.elements.floorStack.createFromFloors(b.request);
+        results.push({ urn: res.urn ?? res, group: groups[i], transform: b.transform, i });
+      } catch (e) {
+        showDebug({ group: i + 1, request: b.request, error: String(e?.message ?? e) });
+        throw new Error(`Group ${i + 1}: ${e?.message ?? e}`);
+      }
+    }
+    if (!results.length) { mLog("Nothing was created.\n" + notes.join("\n")); return; }
     const ops = [
-      ...groups.flatMap(g => g.tops.map(path => ({ type: "remove", path }))),
-      ...urns.map((urn, i) => ({ type: "add", urn, name: `Merged building ${i + 1}`, transform: built[i].transform })),
+      ...results.flatMap(r => r.group.tops.map(path => ({ type: "remove", path }))),
+      ...results.map(r => ({ type: "add", urn: r.urn, name: `Merged building ${r.i + 1}`, transform: r.transform })),
     ];
     try {
       await Forma.proposal.updateElements({ operations: ops });
@@ -335,9 +375,10 @@ $("mMerge").onclick = async () => {
       for (const op of ops.filter(o => o.type === "remove")) await Forma.proposal.removeElement({ path: op.path });
     }
     $("mGroups").innerHTML = ""; $("mActions").hidden = true; groups = [];
-    mLog(`Done: ${urns.length} merged building(s) created; ${ops.filter(o => o.type === "remove").length} originals replaced.`);
+    mLog(`Done: ${results.length} merged building(s) created; ${ops.filter(o => o.type === "remove").length} originals replaced.` + (notes.length ? "\n" + notes.join("\n") : ""));
   } catch (e) {
-    mLog("Failed: " + (e?.message ?? e));
+    mLog("Failed: " + (e?.message ?? e) + (notes.length ? "\n" + notes.join("\n") : "") +
+      ($("mDebug").hidden ? "" : "\n\nThe data sent to Forma is under 'Details' below; copy it and send it to me."));
   } finally { $("mMerge").disabled = false; }
 };
 </script>
