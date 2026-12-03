@@ -37,7 +37,7 @@
 </style>
 </head>
 <body>
-  <h1>Merge buildings <span style="font-weight:400;color:var(--m);font-size:12px">v3</span></h1>
+  <h1>Merge buildings <span style="font-weight:400;color:var(--m);font-size:12px">v4</span></h1>
   <p class="hint">Turns the buildings you have selected into one basic building. Each original becomes a unit with its previous outline and function, so the old building edges become the divisions. Buildings that touch are merged together; separate groups each become their own building. The originals are replaced.</p>
 
   <div class="row"><button id="mRead">Read selection</button></div>
@@ -230,17 +230,26 @@ function cleanRing(r) {
 }
 
 function buildRequest(group, heightM) {
-  const levelsN = Math.max(...group.regions.map(r => r.level));
-  const all = group.regions.flatMap(r => r.rings.flat());
+  // Levels are counted across the whole proposal, so a group sitting on top of
+  // other buildings can start at level 2+. Renumber from 1 for this building and
+  // lift it to where its lowest floor really is.
+  const minL = Math.min(...group.regions.map(r => r.level));
+  const regionsL = group.regions.map(r => ({ ...r, level: r.level - minL + 1 }));
+  const levelsN = Math.max(...regionsL.map(r => r.level));
+  const all = regionsL.flatMap(r => r.rings.flat());
   const ox = Math.min(...all.map(p => p[0])), oy = Math.min(...all.map(p => p[1]));
-  const baseZ = Math.min(...group.regions.filter(r => r.level === 1).map(r => r.z));
+  let baseZ = Math.min(...regionsL.filter(r => r.level === 1).map(r => r.z));
+  if (!Number.isFinite(baseZ)) baseZ = Math.min(...regionsL.map(r => r.z));
+  if (!Number.isFinite(baseZ)) baseZ = 0;
+  // Forma often gives every floor the same z; then stack by the levels below
+  if (minL > 1 && new Set(group.regions.map(r => r.z.toFixed(2))).size === 1) baseZ += (minL - 1) * heightM;
   const plans = [], floors = [];
 
   for (let lvl = 1; lvl <= levelsN; lvl++) {
     // Separate buildings may overlap slightly; units in one building can't.
     // Earlier regions keep the shared area, later ones are trimmed; slivers dropped.
     const regs = [], taken = [];
-    for (const r of group.regions.filter(r => r.level === lvl)) {
+    for (const r of regionsL.filter(r => r.level === lvl)) {
       const poly = r.rings.map(cleanRing).filter(x => x.length >= 3).map(x => [...x, x[0]]);
       if (!poly.length) continue;
       const pieces = taken.length ? pc.difference(poly, ...taken) : [poly];
@@ -295,7 +304,9 @@ function buildRequest(group, heightM) {
     });
     floors.push({ planId, height: heightM });
   }
-  return { request: { floors, plans }, transform: [1,0,0,0, 0,1,0,0, 0,0,1,0, ox, oy, baseZ, 1], levelsN };
+  const transform = [1,0,0,0, 0,1,0,0, 0,0,1,0, ox, oy, baseZ, 1];
+  if (!transform.every(Number.isFinite)) throw new Error("could not work out where to place the merged building");
+  return { request: { floors, plans }, transform, levelsN, minL };
 }
 
 // ---------------------------------------------------------------------------
@@ -317,7 +328,7 @@ $("mRead").onclick = async () => {
 
     const fnName = new Map(projectFunctions.map(f => [f.id, f])), lines = [];
     groups.forEach((g, i) => {
-      const lv = Math.max(...g.regions.map(r => r.level));
+      const lv = Math.max(...g.regions.map(r => r.level)) - Math.min(...g.regions.map(r => r.level)) + 1;
       const fns = [...new Set(g.regions.map(r => r.functionId ?? "unspecified"))];
       const missing = g.regions.filter(r => !r.functionId).length;
       const card = document.createElement("div");
@@ -384,9 +395,12 @@ $("mMerge").onclick = async () => {
     try {
       await Forma.proposal.updateElements({ operations: ops });
     } catch {
-      // Fallback if batched remove isn't supported: add first, then remove one by one
-      for (const op of ops.filter(o => o.type === "add")) await Forma.proposal.addElement({ urn: op.urn, transform: op.transform, name: op.name });
-      for (const op of ops.filter(o => o.type === "remove")) await Forma.proposal.removeElement({ path: op.path });
+      // Fallback if batched remove isn't supported: per group, add the merged
+      // building, then remove that group's originals, so a failure never leaves both
+      for (const r of results) {
+        await Forma.proposal.addElement({ urn: r.urn, transform: r.transform, name: `Merged building ${r.i + 1}` });
+        for (const path of r.group.tops) await Forma.proposal.removeElement({ path });
+      }
     }
     $("mGroups").innerHTML = ""; $("mActions").hidden = true; groups = [];
     mLog(`Done: ${results.length} merged building(s) created; ${ops.filter(o => o.type === "remove").length} originals replaced.` + (notes.length ? "\n" + notes.join("\n") : ""));
