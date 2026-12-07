@@ -4,17 +4,38 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>Functions & Buildings from Excel</title>
+<link rel="stylesheet" href="https://app.autodeskforma.eu/design-system/v2/forma/styles/base.css" />
+<script type="module" src="https://app.autodeskforma.eu/design-system/v2/weave/components/button/weave-button.js"></script>
+<script type="module" src="https://app.autodeskforma.eu/design-system/v2/weave/components/dropdown/weave-select.js"></script>
+<script>
+  // weave-button only reads "disabled" as an attribute; swallow clicks on disabled ones
+  document.addEventListener("click", (e) => {
+    if (e.target.closest && e.target.closest("weave-button[disabled]")) { e.stopImmediatePropagation(); e.preventDefault(); }
+  }, true);
+</script>
 <style>
-  :root { --b:#0696D7; --t:#3C3C3C; --m:#6B6B6B; --l:#E5E5E5; --ok:#2E7D32; --err:#C62828; }
+  /* Forma design system: colors and type come from base.css (Artifakt Element, Weave tokens) */
+  :root {
+    --b: var(--border-color-accent-default, #0696D7); --t: #3C3C3C;
+    --m: var(--text-color-light, rgba(60,60,60,.7)); --l: var(--border-color-divider-light, rgba(60,60,60,.1));
+    --ok: #2E7D32; --err: #C62828;
+  }
   * { box-sizing: border-box; }
-  body { margin: 0; padding: 14px; font: 13px/1.4 "Artifakt Element", "Segoe UI", Arial, sans-serif; color: var(--t); }
-  h1 { font-size: 15px; margin: 0 0 4px; }
+  body { margin: 0; padding: 12px 16px; font: var(--12-regular, 12px/16px "Artifakt Element", sans-serif); color: var(--t);
+         background: var(--background-color-surface-100, #fff); }
+  h1 { font: var(--14-medium, 600 14px/20px "Artifakt Element", sans-serif); margin: 0 0 4px; }
+  h2 { font: var(--12-medium, 600 12px/16px "Artifakt Element", sans-serif); margin: 16px 0 4px; }
   p.hint { margin: 0 0 10px; color: var(--m); }
-  textarea { width: 100%; height: 130px; padding: 8px; font: 12px/1.4 Consolas, monospace; border: 1px solid var(--l); border-radius: 4px; resize: vertical; }
-  .row { display: flex; gap: 8px; margin: 10px 0; flex-wrap: wrap; }
-  button { padding: 6px 12px; border: 1px solid var(--b); background: #fff; color: var(--b); border-radius: 4px; cursor: pointer; font: inherit; }
-  button.primary { background: var(--b); color: #fff; }
-  button:disabled { opacity: .45; cursor: default; }
+  input[type=text], input[type=number], textarea {
+    font: var(--12-regular, 12px/16px "Artifakt Element", sans-serif); color: var(--t);
+    background: var(--background-color-surface-200, #f5f5f5); border: 1px solid var(--border-color-input-box, rgba(128,128,128,.2));
+    border-bottom-color: var(--border-color-heavy-bottom, #808080); border-radius: 2px; padding: 3px 6px; outline: none; }
+  input[type=text]:focus, input[type=number]:focus, textarea:focus { border-bottom: 2px solid var(--b); }
+  textarea { width: 100%; height: 130px; padding: 6px 8px; font-family: Consolas, monospace; resize: vertical; }
+  input[type=checkbox] { accent-color: var(--b); }
+  .row { display: flex; gap: 8px; margin: 10px 0; flex-wrap: wrap; align-items: center; }
+  label { display: inline-flex; align-items: center; gap: 6px; }
+  details summary { cursor: pointer; }
   table { width: 100%; border-collapse: collapse; margin-top: 6px; }
   th, td { text-align: left; padding: 5px 6px; border-bottom: 1px solid var(--l); vertical-align: middle; }
   th { font-weight: 600; color: var(--m); font-size: 12px; }
@@ -22,13 +43,12 @@
   .st-new { color: var(--b); } .st-skip { color: var(--m); } .st-ok { color: var(--ok); } .st-err { color: var(--err); }
   code { font-size: 11px; background: #F5F5F5; padding: 1px 4px; border-radius: 3px; }
   #log { margin-top: 8px; color: var(--m); white-space: pre-wrap; }
-  h2 { font-size: 13px; margin: 16px 0 4px; }
 </style>
 </head>
 <body>
   <p style="margin:0 0 12px">Two steps from one Excel table. <b>Step 1</b> adds the program's building functions to this project, or updates their colors if they already exist. <b>Step 2</b> creates sample programming buildings, one per row, sized from the table and tagged with their function.</p>
 
-  <h1>Excel table</h1>
+  <h1>Excel table <span style="font-weight:400;color:var(--m);font-size:11px">v2</span></h1>
   <p class="hint">Paste the full table <b>including the header row</b>. Columns are found by name, in any order:
     <code>H</code> (length), <code>W</code> (width), <code>Function</code>, <code>Color R</code>, <code>Color G</code>, <code>Color B</code> (0–255); optional <code>Floors</code>, <code>FloorHeight</code>. <code>Area</code>, <code>Color Name</code> and other columns are ignored.
     Dimensions in <b>feet</b>: decimal (<code>12.5</code>) or feet-inches (<code>9'-10 1/2"</code>).</p>
@@ -39,7 +59,7 @@
   <h1>1 · Functions</h1>
   <p class="hint">Creates missing functions and updates colors to match the table.</p>
 
-  <div class="row"><button id="preview">Preview</button></div>
+  <div class="row"><weave-button id="preview" variant="outlined">Preview</weave-button></div>
 
   <table id="previewTable" hidden>
     <thead><tr><th></th><th>Name</th><th>RGB</th><th>Status</th></tr></thead>
@@ -47,13 +67,13 @@
   </table>
 
   <div class="row">
-    <button id="create" class="primary" disabled>Apply functions</button>
-    <button id="refresh">Show project functions</button>
+    <weave-button id="create" variant="solid" disabled>Apply functions</weave-button>
+    <weave-button id="refresh" variant="outlined">Show project functions</weave-button>
   </div>
 
   <details id="projDetails" hidden style="margin-top:12px">
     <summary style="cursor:pointer;color:var(--m)">Show function IDs (only needed for the Dynamo graph)</summary>
-    <div class="row"><button id="copy">Copy Name + ID table</button></div>
+    <div class="row"><weave-button id="copy" variant="outlined">Copy Name + ID table</weave-button></div>
     <table id="projTable">
       <thead><tr><th></th><th>Name</th><th>ID</th></tr></thead>
       <tbody></tbody>
@@ -67,7 +87,7 @@
   <h1>2 · Buildings</h1>
   <p class="hint">One building per row, laid out along +X from the start point. Floors and floor height under the preview apply to rows without their own <code>Floors</code> / <code>FloorHeight</code> column. Run step 1 first so every function exists.</p>
 
-  <div class="row"><button id="bPreview">Preview</button></div>
+  <div class="row"><weave-button id="bPreview" variant="outlined">Preview</weave-button></div>
 
   <table id="bTable" hidden>
     <thead><tr><th>#</th><th>Function</th><th>W × L</th><th>Floors</th><th>Status</th></tr></thead>
@@ -81,16 +101,24 @@
   </div>
 
   <div class="row">
-    <button id="bPick">Pick start point</button>
-    <button id="bCreate" class="primary" disabled>Create buildings</button>
+    <weave-button id="bPick" variant="outlined">Pick start point</weave-button>
+    <weave-button id="bCreate" variant="solid" disabled>Create buildings</weave-button>
   </div>
 
   <div id="bLog" style="margin-top:8px;color:var(--m);white-space:pre-wrap"></div>
+
+
 
 <script type="module">
 import { Forma } from "https://esm.sh/forma-embedded-view-sdk/auto";
 
 const $ = (id) => document.getElementById(id);
+// weave-button has no "disabled" property, only the attribute: map one to the other
+function withDisabled(el) {
+  Object.defineProperty(el, "disabled", { configurable: true, get() { return this.hasAttribute("disabled"); }, set(v) { this.toggleAttribute("disabled", !!v); } });
+  return el;
+}
+document.querySelectorAll("weave-button").forEach(withDisabled);
 const HEX = /^#?([0-9a-f]{6})$/i;
 // Forma's default functions; the SDK rejects update() on these
 const BUILT_IN = new Set(["residential", "commercial", "unspecified", "parking"]);
@@ -118,7 +146,9 @@ async function loadProjectFunctions() {
 
 // Shared: split pasted Excel text into a lowercase header and data rows
 function readTable(text) {
-  const rows = text.split(/\r?\n/).filter(r => r.trim()).map(r => r.split("\t").map(c => c.trim()));
+  // Excel wraps cells that contain " in quotes and doubles them: "12'-6""" → 12'-6"
+  const unquote = (c) => /^".*"$/s.test(c) ? c.slice(1, -1).replace(/""/g, '"') : c;
+  const rows = text.split(/\r?\n/).filter(r => r.trim()).map(r => r.split("\t").map(c => unquote(c.trim())));
   if (!rows.length) return { header: [], data: [] };
   return { header: rows[0].map(h => h.toLowerCase().replace(/\s+/g, " ")), data: rows.slice(1) };
 }
