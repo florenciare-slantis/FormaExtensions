@@ -4,17 +4,38 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>Merge Buildings</title>
+<link rel="stylesheet" href="https://app.autodeskforma.eu/design-system/v2/forma/styles/base.css" />
+<script type="module" src="https://app.autodeskforma.eu/design-system/v2/weave/components/button/weave-button.js"></script>
+<script type="module" src="https://app.autodeskforma.eu/design-system/v2/weave/components/dropdown/weave-select.js"></script>
+<script>
+  // weave-button only reads "disabled" as an attribute; swallow clicks on disabled ones
+  document.addEventListener("click", (e) => {
+    if (e.target.closest && e.target.closest("weave-button[disabled]")) { e.stopImmediatePropagation(); e.preventDefault(); }
+  }, true);
+</script>
 <style>
-  :root { --b:#0696D7; --t:#3C3C3C; --m:#6B6B6B; --l:#E5E5E5; --ok:#2E7D32; --err:#C62828; }
+  /* Forma design system: colors and type come from base.css (Artifakt Element, Weave tokens) */
+  :root {
+    --b: var(--border-color-accent-default, #0696D7); --t: #3C3C3C;
+    --m: var(--text-color-light, rgba(60,60,60,.7)); --l: var(--border-color-divider-light, rgba(60,60,60,.1));
+    --ok: #2E7D32; --err: #C62828;
+  }
   * { box-sizing: border-box; }
-  body { margin: 0; padding: 14px; font: 13px/1.4 "Artifakt Element", "Segoe UI", Arial, sans-serif; color: var(--t); }
-  h1 { font-size: 15px; margin: 0 0 4px; }
+  body { margin: 0; padding: 12px 16px; font: var(--12-regular, 12px/16px "Artifakt Element", sans-serif); color: var(--t);
+         background: var(--background-color-surface-100, #fff); }
+  h1 { font: var(--14-medium, 600 14px/20px "Artifakt Element", sans-serif); margin: 0 0 4px; }
+  h2 { font: var(--12-medium, 600 12px/16px "Artifakt Element", sans-serif); margin: 16px 0 4px; }
   p.hint { margin: 0 0 10px; color: var(--m); }
-  textarea { width: 100%; height: 130px; padding: 8px; font: 12px/1.4 Consolas, monospace; border: 1px solid var(--l); border-radius: 4px; resize: vertical; }
-  .row { display: flex; gap: 8px; margin: 10px 0; flex-wrap: wrap; }
-  button { padding: 6px 12px; border: 1px solid var(--b); background: #fff; color: var(--b); border-radius: 4px; cursor: pointer; font: inherit; }
-  button.primary { background: var(--b); color: #fff; }
-  button:disabled { opacity: .45; cursor: default; }
+  input[type=text], input[type=number], textarea {
+    font: var(--12-regular, 12px/16px "Artifakt Element", sans-serif); color: var(--t);
+    background: var(--background-color-surface-200, #f5f5f5); border: 1px solid var(--border-color-input-box, rgba(128,128,128,.2));
+    border-bottom-color: var(--border-color-heavy-bottom, #808080); border-radius: 2px; padding: 3px 6px; outline: none; }
+  input[type=text]:focus, input[type=number]:focus, textarea:focus { border-bottom: 2px solid var(--b); }
+  textarea { width: 100%; height: 130px; padding: 6px 8px; font-family: Consolas, monospace; resize: vertical; }
+  input[type=checkbox] { accent-color: var(--b); }
+  .row { display: flex; gap: 8px; margin: 10px 0; flex-wrap: wrap; align-items: center; }
+  label { display: inline-flex; align-items: center; gap: 6px; }
+  details summary { cursor: pointer; }
   table { width: 100%; border-collapse: collapse; margin-top: 6px; }
   th, td { text-align: left; padding: 5px 6px; border-bottom: 1px solid var(--l); vertical-align: middle; }
   th { font-weight: 600; color: var(--m); font-size: 12px; }
@@ -22,7 +43,6 @@
   .st-new { color: var(--b); } .st-skip { color: var(--m); } .st-ok { color: var(--ok); } .st-err { color: var(--err); }
   code { font-size: 11px; background: #F5F5F5; padding: 1px 4px; border-radius: 3px; }
   #log { margin-top: 8px; color: var(--m); white-space: pre-wrap; }
-  h2 { font-size: 13px; margin: 16px 0 4px; }
   .plan { border: 1px solid var(--l); border-radius: 4px; padding: 6px; margin: 8px 0; }
   .plan img { width: 100%; display: block; background: #fff; }
   .plan .bar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; font-weight: 600; }
@@ -37,16 +57,16 @@
 </style>
 </head>
 <body>
-  <h1>Merge buildings <span style="font-weight:400;color:var(--m);font-size:12px">v7</span></h1>
+  <h1>Merge buildings <span style="font-weight:400;color:var(--m);font-size:12px">v8</span></h1>
   <p class="hint">Turns the buildings you have selected into one basic building. Each original becomes a unit with its previous outline and function, so the old building edges become the divisions. Buildings that touch are merged together; separate groups each become their own building. The originals are replaced.</p>
 
-  <div class="row"><button id="mRead">Read selection</button></div>
+  <div class="row"><weave-button id="mRead" variant="outlined">Read selection</weave-button></div>
 
   <div id="mGroups"></div>
 
   <div class="row" id="mActions" hidden>
     <label>Floor height <input id="mHeight" type="text" value="10'-0&quot;" style="width:80px"></label>
-    <button id="mMerge" class="primary">Merge</button>
+    <weave-button id="mMerge" variant="solid">Merge</weave-button>
   </div>
 
   <div id="mLog" style="margin-top:8px;color:var(--m);white-space:pre-wrap"></div>
@@ -61,6 +81,12 @@ import { Forma } from "https://esm.sh/forma-embedded-view-sdk/auto";
 import pc from "https://esm.sh/polygon-clipping@0.15.7";
 
 const $ = (id) => document.getElementById(id);
+// weave-button has no "disabled" property, only the attribute: map one to the other
+function withDisabled(el) {
+  Object.defineProperty(el, "disabled", { configurable: true, get() { return this.hasAttribute("disabled"); }, set(v) { this.toggleAttribute("disabled", !!v); } });
+  return el;
+}
+document.querySelectorAll("weave-button").forEach(withDisabled);
 const FT = 0.3048;          // meters per foot; the Forma API is metric
 const TOL = 0.05;           // 5 cm (~2"): vertices closer than this are the same point; buildings closer than this touch
 const mLog = (msg) => { $("mLog").textContent = msg; };
