@@ -37,7 +37,7 @@
 </style>
 </head>
 <body>
-  <h1>Merge buildings <span style="font-weight:400;color:var(--m);font-size:12px">v6</span></h1>
+  <h1>Merge buildings <span style="font-weight:400;color:var(--m);font-size:12px">v7</span></h1>
   <p class="hint">Turns the buildings you have selected into one basic building. Each original becomes a unit with its previous outline and function, so the old building edges become the divisions. Buildings that touch are merged together; separate groups each become their own building. The originals are replaced.</p>
 
   <div class="row"><button id="mRead">Read selection</button></div>
@@ -143,21 +143,81 @@ const ringArea = (r) => { let a = 0; for (let i = 0; i < r.length; i++) { const 
 // ---------------------------------------------------------------------------
 // Read: every floor region in the proposal, tagged with its top-level path
 // ---------------------------------------------------------------------------
+// Basic buildings keep their floor plans (floors → plans → units, each unit with
+// its own outline and function) inside an embedded-json representation, in the
+// same shape floorStack.createFromFloors takes. Find it wherever it sits.
+function findFloorStack(el) {
+  const looksLikePlan = (p) => p && Array.isArray(p.vertices) && Array.isArray(p.units);
+  const seen = new Set();
+  const dfs = (v, depth) => {
+    if (!v || typeof v !== "object" || depth > 8 || seen.has(v)) return null;
+    seen.add(v);
+    if (Array.isArray(v.floors) && Array.isArray(v.plans) && v.plans.some(looksLikePlan)) return v;
+    for (const x of Array.isArray(v) ? v : Object.values(v)) { const hit = dfs(x, depth + 1); if (hit) return hit; }
+    return null;
+  };
+  for (const rep of Object.values(el?.representations ?? {})) {
+    if (rep?.type !== "embedded-json") continue;
+    const hit = dfs(rep.data, 0);
+    if (hit) return hit;
+  }
+  return null;
+}
+
+// Turn a floor stack into regions: one per unit per floor, world coordinates
+function floorStackRegions(fs, m, top, fallbackFn) {
+  const out = [];
+  const plans = new Map(fs.plans.map(p => [p.id, p]));
+  let elev = 0;
+  for (const floor of fs.floors) {
+    const plan = plans.get(floor.planId);
+    const h = Number(floor.height) || 0;
+    if (plan) {
+      const V = new Map(plan.vertices.map((v, i) => Array.isArray(v) ? [String(i), v] : [v.id, [v.x, v.y]]));
+      const ring = (ids) => ids.map(id => V.get(id)).filter(Boolean).map(([x, y]) => apply(m, x, y, elev));
+      for (const u of plan.units ?? []) {
+        const outer = ring(u.polygon ?? []);
+        if (outer.length < 3) continue;
+        const rings = [outer, ...(u.holes ?? []).map(ring).filter(r => r.length >= 3)];
+        out.push({ top, z: outer[0][2], rings: rings.map(r => r.map(([x, y]) => [x, y])), functionId: u.functionId ?? fallbackFn, fromUnits: true });
+      }
+    }
+    elev += h;
+  }
+  return out;
+}
+
+let diag = [];   // buildings with several functions we couldn't split, for troubleshooting
+
 async function readRegions() {
   const rootUrn = await Forma.proposal.getRootUrn();
   const res = await Forma.elements.get({ urn: rootUrn, recursive: true });
   const elements = res.elements ?? {};
   const root = res.element ?? elements[rootUrn];
   const regions = [];   // { top, rings, z, functionId, multiFn }
+  diag = [];
   const walk = (el, m, inheritedFn, path, top) => {
     const ids = functionIdsIn(el);
     const fn = el.properties?.functionId ?? (ids.size === 1 ? [...ids][0] : inheritedFn);
-    const gfa = el.representations?.grossFloorAreaPolygons;
-    if (gfa?.type === "embedded-json" && Array.isArray(gfa.data)) {
-      for (const p of gfa.data) {
-        const rings3 = (p.grossFloorPolygon ?? []).map(r => r.map(([x, y]) => apply(m, x, y, p.elevation ?? 0)));
-        if (!rings3.length) continue;
-        regions.push({ top, z: rings3[0][0][2], rings: rings3.map(r => r.map(([x, y]) => [x, y])), functionId: fn, multiFn: !fn && ids.size > 1 });
+    // 1. Prefer the unit-level floor plans: they carry each space's own function
+    const fs = findFloorStack(el);
+    const fromUnits = fs ? floorStackRegions(fs, m, top, fn) : [];
+    if (fromUnits.length) {
+      regions.push(...fromUnits);
+    } else {
+      // 2. Otherwise fall back to the per-floor outlines
+      const gfa = el.representations?.grossFloorAreaPolygons;
+      if (gfa?.type === "embedded-json" && Array.isArray(gfa.data)) {
+        for (const p of gfa.data) {
+          const rings3 = (p.grossFloorPolygon ?? []).map(r => r.map(([x, y]) => apply(m, x, y, p.elevation ?? 0)));
+          if (!rings3.length) continue;
+          regions.push({ top, z: rings3[0][0][2], rings: rings3.map(r => r.map(([x, y]) => [x, y])), functionId: fn, multiFn: !fn && ids.size > 1 });
+        }
+        if (!fn && ids.size > 1) diag.push({
+          path: top, functions: ids.size,
+          representations: Object.fromEntries(Object.entries(el.representations ?? {}).map(([k, r]) =>
+            [k, r?.type === "embedded-json" ? JSON.stringify(r.data).slice(0, 1500) : `(${r?.type})`])),
+        });
       }
     }
     for (const ch of el.children ?? []) {
@@ -340,6 +400,11 @@ $("mRead").onclick = async () => {
     });
     if (singles) lines.push(`${singles} selected building(s) don't touch any other and will be left as they are.`);
     if (unreadable) lines.push(`${unreadable} selected item(s) have no floor data (not a building, or linked data) and will be left as they are.`);
+    const diagHere = diag.filter(d => tops.has(d.path));
+    if (diagHere.length) {
+      lines.push(`${diagHere.length} building(s) have several functions but their unit plans couldn't be read; they'll merge as Unspecified. Open 'Details' below and send me the text so I can add support.`);
+      showDebug({ unreadableMultiFunctionBuildings: diagHere });
+    } else { $("mDebug").hidden = true; }
     $("mActions").hidden = groups.length === 0;
     mLog(groups.length ? `${groups.length} merged building(s) will be created.\n` + lines.join("\n") : "Nothing to merge: none of the selected buildings touch.\n" + lines.join("\n"));
   } catch (e) { mLog("Failed: " + (e?.message ?? e)); }
