@@ -1,0 +1,416 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Bluebeam Import</title>
+<link rel="stylesheet" href="https://app.autodeskforma.eu/design-system/v2/forma/styles/base.css" />
+<script type="module" src="https://app.autodeskforma.eu/design-system/v2/weave/components/button/weave-button.js"></script>
+<script type="module" src="https://app.autodeskforma.eu/design-system/v2/weave/components/dropdown/weave-select.js"></script>
+<script>
+  // weave-button only reads "disabled" as an attribute; swallow clicks on disabled ones
+  document.addEventListener("click", (e) => {
+    if (e.target.closest && e.target.closest("weave-button[disabled]")) { e.stopImmediatePropagation(); e.preventDefault(); }
+  }, true);
+</script>
+<style>
+  /* Forma design system: colors and type come from base.css (Artifakt Element, Weave tokens) */
+  :root {
+    --b: var(--border-color-accent-default, #0696D7); --t: #3C3C3C;
+    --m: var(--text-color-light, rgba(60,60,60,.7)); --l: var(--border-color-divider-light, rgba(60,60,60,.1));
+    --ok: #2E7D32; --err: #C62828;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 12px 16px; font: var(--12-regular, 12px/16px "Artifakt Element", sans-serif); color: var(--t);
+         background: var(--background-color-surface-100, #fff); }
+  h1 { font: var(--14-medium, 600 14px/20px "Artifakt Element", sans-serif); margin: 0 0 4px; }
+  h2 { font: var(--12-medium, 600 12px/16px "Artifakt Element", sans-serif); margin: 16px 0 4px; }
+  p.hint { margin: 0 0 10px; color: var(--m); }
+  input[type=text], input[type=number], textarea {
+    font: var(--12-regular, 12px/16px "Artifakt Element", sans-serif); color: var(--t);
+    background: var(--background-color-surface-200, #f5f5f5); border: 1px solid var(--border-color-input-box, rgba(128,128,128,.2));
+    border-bottom-color: var(--border-color-heavy-bottom, #808080); border-radius: 2px; padding: 3px 6px; outline: none; }
+  input[type=text]:focus, input[type=number]:focus, textarea:focus { border-bottom: 2px solid var(--b); }
+  textarea { width: 100%; height: 130px; padding: 6px 8px; font-family: Consolas, monospace; resize: vertical; }
+  input[type=checkbox] { accent-color: var(--b); }
+  .row { display: flex; gap: 8px; margin: 10px 0; flex-wrap: wrap; align-items: center; }
+  label { display: inline-flex; align-items: center; gap: 6px; }
+  details summary { cursor: pointer; }
+  table { width: 100%; border-collapse: collapse; margin-top: 6px; }
+  th, td { text-align: left; padding: 5px 6px; border-bottom: 1px solid var(--l); vertical-align: middle; }
+  th { font-weight: 600; color: var(--m); font-size: 12px; }
+  .sw { display: inline-block; width: 14px; height: 14px; border: 1px solid #0003; border-radius: 3px; vertical-align: middle; }
+  .st-new { color: var(--b); } .st-skip { color: var(--m); } .st-ok { color: var(--ok); } .st-err { color: var(--err); }
+  code { font-size: 11px; background: #F5F5F5; padding: 1px 4px; border-radius: 3px; }
+  #log { margin-top: 8px; color: var(--m); white-space: pre-wrap; }
+  .plan { border: 1px solid var(--l); border-radius: 4px; padding: 6px; margin: 8px 0; }
+  .plan img { width: 100%; display: block; background: #fff; }
+  .plan .bar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; font-weight: 600; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 14px; margin-top: 8px; }
+  .grid label { display: flex; justify-content: space-between; align-items: center; gap: 6px; font-size: 12px; }
+  .grid input[type=number] { width: 64px; } .grid select { max-width: 150px; }
+  .grid input[type=color] { width: 40px; height: 22px; padding: 0; border: 1px solid var(--l); }
+  .group { border: 1px solid var(--l); border-radius: 4px; padding: 8px; margin: 8px 0; }
+  .group b { display: block; margin-bottom: 4px; }
+  .chip { display: inline-flex; align-items: center; gap: 4px; margin: 2px 8px 2px 0; font-size: 12px; }
+  .warn { color: var(--err); font-size: 12px; margin-top: 4px; }
+  input[type=color] { width: 34px; height: 22px; padding: 0; border: 1px solid var(--l); background: none; }
+  input[type=file] { font: inherit; }
+  .num { text-align: right; font-variant-numeric: tabular-nums; }
+  #map { width: 100%; border: 1px solid var(--l); border-radius: 4px; margin-top: 6px; background: #fff; }
+</style>
+</head>
+<body>
+  <h1>Bluebeam Import <span style="font-weight:400;color:var(--m);font-size:11px">v1</span></h1>
+  <p class="hint">Recreates a Bluebeam area scheme in Forma. Export the markups list from Bluebeam as CSV, load it here, then create the functions (one per Layer) and one volume per area, in the same positions as on the PDF. Join volumes afterwards with Merge Buildings.</p>
+
+  <div class="row">
+    <input id="file" type="file" accept=".csv,text/csv" />
+  </div>
+  <details>
+    <summary style="color:var(--m)">Or paste the CSV text</summary>
+    <textarea id="paste" placeholder="Subject,Page Label,Comments,Author,Date,X,Y,Status,Color,Layer,Height,Height Unit,Width,Width Unit,Space"></textarea>
+  </details>
+
+  <div class="row" id="pageRow" hidden>
+    <label>Page <select id="page"></select></label>
+  </div>
+  <div class="row">
+    <label>Drawing scale: 1" = <input id="scale" type="text" style="width:70px" /> </label>
+    <span id="scaleNote" style="color:var(--m)"></span>
+  </div>
+
+  <div class="row"><weave-button id="read" variant="outlined">Preview</weave-button></div>
+
+  <svg id="map" hidden></svg>
+  <div id="log" style="margin-top:8px;color:var(--m);white-space:pre-wrap"></div>
+
+  <hr style="border:none;border-top:1px solid var(--l);margin:14px 0 10px" />
+  <h1>1 · Functions</h1>
+  <p class="hint">One function per Layer. The color starts as the layer's first area color; change it before applying. Built-in functions (Residential, Commercial, Unspecified, Parking) keep their Forma color.</p>
+  <table id="fnTable" hidden>
+    <thead><tr><th>Color</th><th>Function (Layer)</th><th class="num">Areas</th><th>Status</th></tr></thead>
+    <tbody></tbody>
+  </table>
+  <div class="row"><weave-button id="applyFn" variant="solid" disabled>Apply functions</weave-button></div>
+  <div id="fnLog" style="color:var(--m);white-space:pre-wrap"></div>
+
+  <hr style="border:none;border-top:1px solid var(--l);margin:14px 0 10px" />
+  <h1>2 · Volumes</h1>
+  <p class="hint">One volume per area. The point you pick becomes the scheme's top-left corner; north is up, as on the sheet.</p>
+  <table id="areaTable" hidden>
+    <thead><tr><th>#</th><th>Label</th><th>Layer</th><th>W × H</th><th class="num">Area</th></tr></thead>
+    <tbody></tbody>
+  </table>
+  <div class="row">
+    <label>Floors <input id="floors" type="number" min="1" step="1" value="1" style="width:60px"></label>
+    <label>Floor height <input id="height" type="text" value="10'-0&quot;" style="width:80px"></label>
+  </div>
+  <div class="row">
+    <weave-button id="pick" variant="outlined">Pick start point</weave-button>
+    <weave-button id="create" variant="solid" disabled>Create volumes</weave-button>
+  </div>
+  <div id="vLog" style="color:var(--m);white-space:pre-wrap"></div>
+
+<script type="module">
+import { Forma } from "https://esm.sh/forma-embedded-view-sdk/auto";
+
+const $ = (id) => document.getElementById(id);
+// weave-button has no "disabled" property, only the attribute: map one to the other
+function withDisabled(el) {
+  Object.defineProperty(el, "disabled", { configurable: true, get() { return this.hasAttribute("disabled"); }, set(v) { this.toggleAttribute("disabled", !!v); } });
+  return el;
+}
+document.querySelectorAll("weave-button").forEach(withDisabled);
+
+const FT = 0.3048;   // meters per foot; the Forma API is metric
+const BUILT_IN = new Set(["residential", "commercial", "unspecified", "parking"]);
+const log = (m) => { $("log").textContent = m; };
+const fnLog = (m) => { $("fnLog").textContent = m; };
+const vLog = (m) => { $("vLog").textContent = m; };
+const escapeHtml = (s) => String(s).replace(/[&<>"']/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" }[c]));
+
+let csvText = "";
+let rows = [];          // parsed CSV records
+let areas = [];         // { label, layer, color, xIn, yIn, wFt, hFt, sf, x0, y0 } (feet, scheme coords, y up)
+let fns = [];           // { name, color, count, existing, action, status, statusText }
+let projectFunctions = [];
+let startPoint = null;
+
+// ---------------------------------------------------------------------------
+// CSV
+// ---------------------------------------------------------------------------
+function parseCsv(text) {
+  const out = []; let row = [], cell = "", q = false;
+  text = text.replace(/^\uFEFF/, "");
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (q) {
+      if (c === '"' && text[i + 1] === '"') { cell += '"'; i++; }
+      else if (c === '"') q = false;
+      else cell += c;
+    } else if (c === '"') q = true;
+    else if (c === ",") { row.push(cell); cell = ""; }
+    else if (c === "\n" || c === "\r") {
+      if (c === "\r" && text[i + 1] === "\n") i++;
+      row.push(cell); cell = "";
+      if (row.some(v => v.trim() !== "")) out.push(row);
+      row = [];
+    } else cell += c;
+  }
+  row.push(cell);
+  if (row.some(v => v.trim() !== "")) out.push(row);
+  if (!out.length) return [];
+  const header = out[0].map(h => h.trim().toLowerCase());
+  return out.slice(1).map(r => Object.fromEntries(header.map((h, i) => [h, (r[i] ?? "").trim()])));
+}
+
+// "1.7500 in" → inches on the page (also mm, cm, pt)
+function pageInches(v) {
+  const m = String(v ?? "").match(/(-?[\d.]+)\s*([a-z]*)/i);
+  if (!m) return NaN;
+  const n = parseFloat(m[1]), u = m[2].toLowerCase();
+  return u === "mm" ? n / 25.4 : u === "cm" ? n / 2.54 : u === "pt" ? n / 72 : n;
+}
+// Width / Height value + its unit column → feet
+function toFeet(v, unit) {
+  const n = parseFloat(String(v ?? "").replace(",", "."));
+  const u = String(unit ?? "").toLowerCase();
+  if (!Number.isFinite(n)) return NaN;
+  if (u.includes("ft") || u.includes("'")) return n;          // Bluebeam ft' in" columns are decimal feet
+  if (/^\s*(in|")/.test(u)) return n / 12;
+  if (/^\s*(mm)/.test(u)) return n / 304.8;
+  if (/^\s*(cm)/.test(u)) return n / 30.48;
+  if (/^\s*m\b|meter|metre/.test(u)) return n / FT;
+  return n;
+}
+function parseFeet(v) {
+  const s = String(v ?? "").trim().replace(/[′’]/g, "'").replace(/[″”]|''/g, '"').replace(",", ".");
+  if (!s) return NaN;
+  if (/^-?\d+(\.\d+)?$/.test(s)) return parseFloat(s);
+  const m = s.match(/^(?:(\d+(?:\.\d+)?)\s*')?\s*-?\s*(?:(\d+(?:\.\d+)?)?\s*(?:(\d+)\/(\d+))?\s*")?$/);
+  if (!m || (!m[1] && !m[2] && !m[3])) return NaN;
+  return parseFloat(m[1] ?? 0) + (parseFloat(m[2] ?? 0) + (m[3] ? parseInt(m[3]) / parseInt(m[4]) : 0)) / 12;
+}
+function fmtFtIn(ft) {
+  if (!Number.isFinite(ft)) return "?";
+  let s16 = Math.round(Math.abs(ft) * 12 * 16);
+  const f = Math.floor(s16 / 192); s16 -= f * 192;
+  const i = Math.floor(s16 / 16); let n = s16 % 16, d = 16;
+  while (n && n % 2 === 0) { n /= 2; d /= 2; }
+  return `${ft < 0 ? "-" : ""}${f}'-${i}${n ? ` ${n}/${d}` : ""}"`;
+}
+const hex = (c) => { const m = String(c ?? "").match(/#?([0-9a-f]{6})/i); return m ? "#" + m[1].toUpperCase() : null; };
+
+// Feet per page-inch, from areas that sit edge to edge on the sheet
+function detectScale(list) {
+  const votes = new Map();
+  const vote = (v) => { if (v > 0 && Number.isFinite(v)) { const k = Math.round(v * 1000) / 1000; votes.set(k, (votes.get(k) ?? 0) + 1); } };
+  for (const a of list) for (const b of list) {
+    if (a === b) continue;
+    if (Math.abs(a.yIn - b.yIn) < 1e-4 && b.xIn > a.xIn + 1e-4) vote(a.wFt / (b.xIn - a.xIn));
+    if (Math.abs(a.xIn - b.xIn) < 1e-4 && b.yIn > a.yIn + 1e-4) vote(a.hFt / (b.yIn - a.yIn));
+  }
+  const best = [...votes.entries()].sort((p, q) => q[1] - p[1])[0];
+  return best && best[1] >= 2 ? { scale: best[0], votes: best[1] } : null;
+}
+
+// ---------------------------------------------------------------------------
+// Read + preview
+// ---------------------------------------------------------------------------
+$("file").addEventListener("change", async (e) => {
+  const f = e.target.files?.[0]; if (!f) return;
+  csvText = await f.text(); $("paste").value = "";
+  loadRows(true);
+});
+$("paste").addEventListener("input", () => { csvText = $("paste").value; loadRows(true); });
+$("page").addEventListener("change", () => loadRows(true));
+$("scale").addEventListener("change", () => loadRows(false));
+$("read").onclick = () => { if (!csvText) csvText = $("paste").value; loadRows(false); };
+
+function loadRows(redetect) {
+  rows = parseCsv(csvText);
+  if (!rows.length) { log("No rows found. Load the CSV exported from Bluebeam's Markups list."); return; }
+  const pages = [...new Set(rows.map(r => r["page label"] ?? ""))];
+  if (pages.length > 1) {
+    const cur = $("page").value;
+    $("page").innerHTML = pages.map(p => `<option${p === cur ? " selected" : ""}>${escapeHtml(p)}</option>`).join("");
+    $("pageRow").hidden = false;
+  } else $("pageRow").hidden = true;
+  const page = pages.length > 1 ? $("page").value : pages[0];
+  const onPage = rows.filter(r => (r["page label"] ?? "") === page);
+
+  const raw = onPage.filter(r => /area/i.test(r.subject ?? "")).map(r => ({
+    layer: r.layer || "Unlayered", color: hex(r.color),
+    xIn: pageInches(r.x), yIn: pageInches(r.y),
+    wFt: toFeet(r.width, r["width unit"]), hFt: toFeet(r.height, r["height unit"]),
+    sf: r.comments ?? "",
+  })).filter(a => [a.xIn, a.yIn, a.wFt, a.hFt].every(Number.isFinite) && a.wFt > 0 && a.hFt > 0);
+  const labels = onPage.filter(r => /text|callout|note/i.test(r.subject ?? "") && (r.comments ?? "").trim())
+    .map(r => ({ text: r.comments.trim(), xIn: pageInches(r.x), yIn: pageInches(r.y) }));
+  if (!raw.length) { log("No area measurements with a size found on this page."); return; }
+
+  if (redetect || !(parseFeet($("scale").value) > 0)) {
+    const d = detectScale(raw);
+    if (d) { $("scale").value = fmtFtIn(d.scale); $("scaleNote").textContent = `detected from ${d.votes} pairs of touching areas`; }
+    else { $("scaleNote").textContent = "couldn't detect it: enter the scale used in Bluebeam"; }
+  }
+  const scale = parseFeet($("scale").value);
+  if (!(scale > 0)) { log("Enter the drawing scale (feet per inch on the sheet), e.g. 16' for 1\" = 16'."); return; }
+
+  // Scheme coordinates in feet: page X right, page Y down → Forma Y up
+  areas = raw.map(a => ({ ...a, x0: a.xIn * scale, y0: -a.yIn * scale }));
+  for (const a of areas) {
+    const inside = labels.find(l => { const lx = l.xIn * scale, ly = -l.yIn * scale; return lx >= a.x0 && lx <= a.x0 + a.wFt && ly <= a.y0 && ly >= a.y0 - a.hFt; });
+    a.label = inside?.text ?? "";
+  }
+  // Shift so the scheme's top-left corner is 0,0
+  const minX = Math.min(...areas.map(a => a.x0)), maxY = Math.max(...areas.map(a => a.y0));
+  for (const a of areas) { a.x0 -= minX; a.y0 -= maxY; }
+
+  const mismatched = areas.filter(a => { const n = parseFloat(String(a.sf).replace(/[^\d.]/g, "")); return n && Math.abs(n - a.wFt * a.hFt) > Math.max(2, n * 0.02); }).length;
+  drawMap();
+  renderAreas();
+  buildFunctions().then(() => {});
+  log(`${areas.length} areas on ${page ? "page " + page : "the page"}, ${new Set(areas.map(a => a.layer)).size} layers, ${labels.length} labels.` +
+      (mismatched ? `\n${mismatched} area(s) don't match Bluebeam's square footage: they may not be rectangles (only width × height is exported).` : ""));
+  updateCreate();
+}
+
+function drawMap() {
+  const svg = $("map"); const W = Math.max(...areas.map(a => a.x0 + a.wFt)), H = Math.max(...areas.map(a => -a.y0 + a.hFt));
+  const pad = 4;
+  svg.setAttribute("viewBox", `${-pad} ${-pad} ${W + 2 * pad} ${H + 2 * pad}`);
+  svg.innerHTML = areas.map((a, i) => {
+    const color = fns.find(f => f.name === a.layer)?.color ?? a.color ?? "#D9D9D9";
+    const fs = Math.max(2, Math.min(5, a.wFt / 7));
+    return `<rect x="${a.x0}" y="${-a.y0}" width="${a.wFt}" height="${a.hFt}" fill="${color}" stroke="#555" stroke-width="0.3"/>` +
+      `<text x="${a.x0 + a.wFt / 2}" y="${-a.y0 + a.hFt / 2}" font-size="${fs}" text-anchor="middle" dominant-baseline="middle" font-family="Artifakt Element, Arial" fill="#333">${escapeHtml(a.label || a.layer)}</text>`;
+  }).join("");
+  svg.hidden = false;
+}
+
+function renderAreas() {
+  $("areaTable").querySelector("tbody").innerHTML = areas.map((a, i) =>
+    `<tr><td>${i + 1}</td><td>${escapeHtml(a.label || "—")}</td><td>${escapeHtml(a.layer)}</td><td>${fmtFtIn(a.wFt)} × ${fmtFtIn(a.hFt)}</td><td class="num">${Math.round(a.wFt * a.hFt).toLocaleString("en-US")} sf</td></tr>`).join("");
+  $("areaTable").hidden = !areas.length;
+}
+
+// ---------------------------------------------------------------------------
+// Step 1: functions from layers
+// ---------------------------------------------------------------------------
+function extractFunctions(res) {
+  if (Array.isArray(res)) return res;
+  if (!res || typeof res !== "object") return [];
+  for (const key of ["buildingFunctions", "functions"]) if (Array.isArray(res[key])) return res[key];
+  return Object.values(res).find(Array.isArray) ?? [];
+}
+async function loadProjectFunctions() { projectFunctions = extractFunctions(await Forma.settings.get()); }
+
+async function buildFunctions() {
+  const keep = new Map(fns.map(f => [f.name, f.color]));   // keep colors the user already picked
+  const byLayer = new Map();
+  for (const a of areas) if (!byLayer.has(a.layer)) byLayer.set(a.layer, { name: a.layer, color: keep.get(a.layer) ?? a.color ?? "#D9D9D9", count: 0 });
+  for (const a of areas) byLayer.get(a.layer).count++;
+  fns = [...byLayer.values()];
+  try { await loadProjectFunctions(); } catch (e) { fnLog("Could not read project functions: " + (e?.message ?? e)); }
+  refreshFunctionStatus();
+}
+
+function refreshFunctionStatus() {
+  const byName = new Map(projectFunctions.map(f => [String(f.name ?? "").toLowerCase(), f]));
+  for (const f of fns) {
+    const m = byName.get(f.name.toLowerCase());
+    f.existing = m ?? null;
+    const cur = hex(m?.color ?? m?.colorHex);
+    if (!m) { f.action = "add"; f.status = "new"; f.statusText = "will be created"; }
+    else if (BUILT_IN.has(String(m.id).toLowerCase())) { f.action = null; f.status = "skip"; f.statusText = "built-in function, please change the color manually"; }
+    else if (cur !== hex(f.color)) { f.action = "update"; f.status = "new"; f.statusText = "color will change"; }
+    else { f.action = null; f.status = "ok"; f.statusText = "up to date"; }
+  }
+  const tb = $("fnTable").querySelector("tbody");
+  tb.innerHTML = fns.map((f, i) =>
+    `<tr><td><input type="color" data-i="${i}" value="${hex(f.color) ?? "#D9D9D9"}"></td><td>${escapeHtml(f.name)}</td><td class="num">${f.count}</td><td class="st-${f.status}">${f.statusText}</td></tr>`).join("");
+  tb.querySelectorAll("input[type=color]").forEach(inp => inp.addEventListener("input", () => {
+    fns[+inp.dataset.i].color = inp.value.toUpperCase();
+    refreshFunctionStatus(); drawMap();
+  }));
+  $("fnTable").hidden = !fns.length;
+  $("applyFn").disabled = !fns.some(f => f.action);
+  updateCreate();
+}
+
+$("applyFn").onclick = async () => {
+  $("applyFn").disabled = true;
+  let created = 0, updated = 0, failed = 0;
+  for (const f of fns.filter(f => f.action)) {
+    try {
+      if (f.action === "add") { await Forma.settings.buildingFunctions.add({ name: f.name, color: hex(f.color) }); created++; }
+      else { await Forma.settings.buildingFunctions.update({ id: f.existing.id, name: f.existing.name, color: hex(f.color) }); updated++; }
+    } catch (e) { failed++; f.error = e?.message ?? String(e); }
+  }
+  await loadProjectFunctions().catch(() => {});
+  refreshFunctionStatus();
+  fnLog(`Done: ${created} created, ${updated} recolored${failed ? `, ${failed} failed (${fns.filter(f => f.error).map(f => f.name + ": " + f.error).join("; ")})` : ""}.`);
+};
+
+// ---------------------------------------------------------------------------
+// Step 2: volumes
+// ---------------------------------------------------------------------------
+function updateCreate() {
+  $("create").disabled = !(areas.length && startPoint);
+}
+
+$("pick").onclick = async () => {
+  vLog("Click a point in the scene (Esc to cancel)…");
+  const p = await Forma.designTool.getPoint();
+  if (!p) { vLog("Point selection cancelled."); return; }
+  startPoint = p; updateCreate();
+  vLog("Start point set. The scheme's top-left corner goes here.");
+};
+
+// One plan per area: a single unit covering the rectangle, carrying the layer's function (CCW, local coords)
+function floorStackRequest(a, functionId, floors, heightM) {
+  const w = a.wFt * FT, h = a.hFt * FT;
+  return {
+    floors: Array.from({ length: floors }, () => ({ planId: "p", height: heightM })),
+    plans: [{ id: "p", vertices: [{ id: "a", x: 0, y: 0 }, { id: "b", x: w, y: 0 }, { id: "c", x: w, y: h }, { id: "d", x: 0, y: h }],
+              units: [{ polygon: ["a", "b", "c", "d"], holes: [], functionId }] }],
+  };
+}
+
+$("create").onclick = async () => {
+  const floors = Math.max(1, Math.round(Number($("floors").value) || 1));
+  const hFt = parseFeet($("height").value);
+  if (!(hFt > 0)) { vLog("Enter a valid floor height, e.g. 10'-0\"."); return; }
+  $("create").disabled = true;
+  try {
+    await loadProjectFunctions().catch(() => {});
+    const idOf = new Map(projectFunctions.map(f => [String(f.name ?? "").toLowerCase(), f.id]));
+    const missing = [...new Set(areas.filter(a => !idOf.has(a.layer.toLowerCase())).map(a => a.layer))];
+
+    vLog("Reading terrain…");
+    const baseElev = await Forma.terrain.getElevationAt({ x: startPoint.x, y: startPoint.y });
+    const pos = [];
+    for (const a of areas) {
+      // area's bottom-left corner in Forma: top-left of scheme at the start point, Y up
+      const x = startPoint.x + a.x0 * FT, y = startPoint.y + (a.y0 - a.hFt) * FT;
+      const elev = await Forma.terrain.getElevationAt({ x: x + a.wFt * FT / 2, y: y + a.hFt * FT / 2 });
+      pos.push({ x, y, z: startPoint.z + (elev - baseElev) });
+    }
+
+    vLog(`Creating ${areas.length} volumes…`);
+    const { urns } = await Forma.elements.floorStack.createFromFloorsBatch(
+      areas.map(a => floorStackRequest(a, idOf.get(a.layer.toLowerCase()) ?? "unspecified", floors, hFt * FT)));
+    await Forma.proposal.updateElements({ operations: urns.map((urn, i) => ({
+      type: "add", urn, name: areas[i].label || areas[i].layer,
+      transform: [1,0,0,0, 0,1,0,0, 0,0,1,0, pos[i].x, pos[i].y, pos[i].z, 1],
+    })) });
+    vLog(`Done: ${urns.length} volumes added.` + (missing.length ? `\nNo function found for ${missing.join(", ")}; those volumes are Unspecified. Run step 1 first.` : ""));
+  } catch (e) {
+    vLog("Failed: " + (e?.message ?? e));
+  } finally { updateCreate(); }
+};
+</script>
+</body>
+</html>
