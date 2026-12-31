@@ -57,8 +57,8 @@
 </style>
 </head>
 <body>
-  <h1>Merge buildings <span style="font-weight:400;color:var(--m);font-size:12px">v8</span></h1>
-  <p class="hint">Turns the buildings you have selected into one basic building. Each original becomes a unit with its previous outline and function, so the old building edges become the divisions. Buildings that touch are merged together; separate groups each become their own building. The originals are replaced.</p>
+  <h1>Merge buildings <span style="font-weight:400;color:var(--m);font-size:12px">v9</span></h1>
+  <p class="hint">Turns the buildings you have selected into one basic building. Each original becomes a unit with its previous outline and function, so the old building edges become the divisions. Buildings that touch side by side, or sit on top of each other, are merged together; separate groups each become their own building. The originals are replaced.</p>
 
   <div class="row"><weave-button id="mRead" variant="outlined">Read selection</weave-button></div>
 
@@ -271,6 +271,8 @@ function assignLevels(regions) {
 function touches(ra, rb) {
   const near = (A, B) => A.some(p => distToRing(p, B) < TOL);
   for (const a of ra) for (const b of rb) {
+    // A volume sitting directly on top of another (next level, overlapping footprint) belongs to it too
+    if (Math.abs(a.level - b.level) === 1 && overlaps(a, b)) return true;
     if (a.level !== b.level) continue;
     const A = a.rings[0], B = b.rings[0];
     const [ax0, ay0, ax1, ay1] = a.box, [bx0, by0, bx1, by1] = b.box;
