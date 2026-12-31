@@ -62,7 +62,7 @@
 </style>
 </head>
 <body>
-  <h1>Bluebeam Import <span style="font-weight:400;color:var(--m);font-size:11px">v3</span></h1>
+  <h1>Bluebeam Import <span style="font-weight:400;color:var(--m);font-size:11px">v4</span></h1>
   <p class="hint">Recreates a Bluebeam area scheme in Forma, one level per PDF sheet. Export the markups list from Bluebeam as CSV, load it here, then create the functions (one per Layer) and one volume per area, in the same positions as on the PDF. Join volumes afterwards with Merge Buildings.</p>
 
   <div class="row">
@@ -95,7 +95,7 @@
 
   <hr style="border:none;border-top:1px solid var(--l);margin:14px 0 10px" />
   <h1>2 · Volumes</h1>
-  <p class="hint">One volume per area. Each PDF sheet is a level, stacked in order: a level starts where the one below ends (Floors × Floor height). The point you pick is the origin marked on the previews; north is up, as on the sheet.</p>
+  <p class="hint">One volume per area. Each PDF sheet is a level, stacked in order: a level starts where the one below ends (Floors × Floor height). The point you pick is the origin marked on the previews, and its elevation is the base for every volume (they don't follow the terrain); north is up, as on the sheet.</p>
   <table id="areaTable" hidden>
     <thead><tr><th>#</th><th>Level</th><th>Label</th><th>Layer</th><th>W × H</th><th class="num">Area</th></tr></thead>
     <tbody></tbody>
@@ -406,16 +406,13 @@ $("create").onclick = async () => {
     const idOf = new Map(projectFunctions.map(f => [String(f.name ?? "").toLowerCase(), f.id]));
     const missing = [...new Set(areas.filter(a => !idOf.has(a.layer.toLowerCase())).map(a => a.layer))];
 
-    vLog("Reading terrain…");
-    const baseElev = await Forma.terrain.getElevationAt({ x: startPoint.x, y: startPoint.y });
-    const pos = [];
-    for (const a of areas) {
-      // area's bottom-left corner in Forma: top-left of scheme at the start point, Y up
-      const x = startPoint.x + a.x0 * FT, y = startPoint.y + (a.y0 - a.hFt) * FT;
-      const elev = await Forma.terrain.getElevationAt({ x: x + a.wFt * FT / 2, y: y + a.hFt * FT / 2 });
-      // Level n starts where level n-1 ends
-      pos.push({ x, y, z: startPoint.z + (elev - baseElev) + (a.level - 1) * floors * hFt * FT });
-    }
+    // One flat base for the whole scheme: the start point's elevation. Volumes don't follow the
+    // terrain, so every level is exactly level and sits right on top of the one below.
+    const pos = areas.map(a => ({
+      x: startPoint.x + a.x0 * FT,                 // bottom-left corner; scheme top-left at the start point, Y up
+      y: startPoint.y + (a.y0 - a.hFt) * FT,
+      z: startPoint.z + (a.level - 1) * floors * hFt * FT,
+    }));
 
     vLog(`Creating ${areas.length} volumes…`);
     const { urns } = await Forma.elements.floorStack.createFromFloorsBatch(
