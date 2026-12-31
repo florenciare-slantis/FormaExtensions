@@ -61,7 +61,7 @@
 </style>
 </head>
 <body>
-  <h1>Bluebeam Import <span style="font-weight:400;color:var(--m);font-size:11px">v1</span></h1>
+  <h1>Bluebeam Import <span style="font-weight:400;color:var(--m);font-size:11px">v2</span></h1>
   <p class="hint">Recreates a Bluebeam area scheme in Forma. Export the markups list from Bluebeam as CSV, load it here, then create the functions (one per Layer) and one volume per area, in the same positions as on the PDF. Join volumes afterwards with Merge Buildings.</p>
 
   <div class="row">
@@ -373,9 +373,10 @@ $("pick").onclick = async () => {
 function floorStackRequest(a, functionId, floors, heightM) {
   const w = a.wFt * FT, h = a.hFt * FT;
   return {
-    floors: Array.from({ length: floors }, () => ({ planId: "p", height: heightM })),
-    plans: [{ id: "p", vertices: [{ id: "a", x: 0, y: 0 }, { id: "b", x: w, y: 0 }, { id: "c", x: w, y: h }, { id: "d", x: 0, y: h }],
-              units: [{ polygon: ["a", "b", "c", "d"], holes: [], functionId }] }],
+    floors: Array.from({ length: floors }, () => ({ planId: "plan1", height: heightM })),
+    // ids must be 2–20 characters [a-zA-Z0-9-]
+    plans: [{ id: "plan1", vertices: [{ id: "v1", x: 0, y: 0 }, { id: "v2", x: w, y: 0 }, { id: "v3", x: w, y: h }, { id: "v4", x: 0, y: h }],
+              units: [{ polygon: ["v1", "v2", "v3", "v4"], holes: [], functionId }] }],
   };
 }
 
